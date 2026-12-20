@@ -153,6 +153,34 @@ class TickRules(unittest.TestCase):
                 self.assertEqual(events[0].result, reason)
                 self.assertEqual(start.checkpoint(), before)
 
+    def test_shop_fee_credits_only_on_accepted_salvage(self):
+        start = World(fee=1, fee_recipient="shop")
+        mid, _ = run(start, CYCLE[:2])
+        for conditions, reason in [({"fee": 2}, "cash"), ({"cap": 2}, "capacity")]:
+            with self.subTest(reason=reason):
+                rejected, events = step(replace(mid, **conditions), {"A": "salvage"})
+                self.assertEqual(events[-1].result, reason)
+                self.assertEqual(balances(rejected), balances(mid))
+                self.assertEqual(rejected.agents["A"], Agent(cash=1, blade=1))
+        accepted, events = step(mid, {"A": "salvage"})
+        self.assertEqual(events[-1].result, "ok")
+        self.assertEqual(balances(accepted), {"A": 0, "B": 9, "shop": 109, "treasury": 0})
+        self.assertEqual(mid.shop, 108)
+
+    def test_fee_recipient_survives_checkpoint_and_defaults_to_treasury(self):
+        mid, _ = run(World(fee=1), CYCLE[:2])
+        legacy = mid.checkpoint()
+        self.assertNotIn("feeRecipient", legacy)
+        original = World.restore(legacy)
+        self.assertEqual(original.fee_recipient, "treasury")
+        branch = replace(mid, fee_recipient="shop")
+        restored = World.restore(json.loads(encoded(branch.checkpoint())))
+        self.assertEqual(restored, branch)
+        self.assertEqual(run(restored, CYCLE[2:])[0].shop, 100)
+        self.assertEqual(run(original, CYCLE[2:])[0].shop, 99)
+        with self.assertRaises(ValueError):
+            World.restore({**legacy, "feeRecipient": "missing"})
+
     def test_integer_limits_and_failed_tick(self):
         for fields in ({"fee": 0.5}, {"shop": True}, {"stock": -1}, {"rng": 2**32}):
             with self.subTest(fields=fields), self.assertRaises(ValueError):

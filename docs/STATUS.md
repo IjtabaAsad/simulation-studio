@@ -1,13 +1,7 @@
-# Current handoff
-Goal: Economy Lab compares a game economy before a patch, after it and after a remedy.
-Stage: The local headless Python engine runs the two-agent, one-recipe reference scenarios.
-API: Use World, step and run from studio.economy. README.md includes a PowerShell comparison.
-First cycle: Agent A ends with 7 coins at baseline, 10 after the patch and 9 with a one-coin fee.
-Verified: Rejections, stock conflicts, JSON checkpoint replay, independent fee branches and pending job terms.
-Report: `.\.venv\Scripts\python.exe compare.py` creates a new local HTML, CSV and JSON comparison in reports/.
-Default horizon: 3 attempts over 12 ticks. A's net changes are -2, +3 and 0. The shop ends at 102, 97 and 97.
-Finding: The fee removes A's gain but still drains the shop. Baseline cannot afford the second purchase.
-Tests: `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` passed 31 tests including export replay and rejection reasons.
-Smoke: `.\.venv\Scripts\python.exe tests\test_imports.py` passed. pytest is unavailable locally.
-Scope: Scripted synthetic runs with trusted inputs. Normal progression and player adoption are untested.
-Next: Compare a fee paid directly to the shop with the treasury fee and test both against the shop's liquidity limit.
+# Economy Lab handoff
+Branch: feat/stock-shortages based on feat/opening-priority (184cb86). The phase is complete locally.
+Results: See [Economy Lab findings](ECONOMY_LAB.md). With one fresh batch each round, at least one player missed five consecutive purchases in 232 of 1,000 runs. Two runs had ten consecutive misses.
+Limits: The ten-round experiment uses the shop fee, fixed commands and one external two-ore restock per round. Reproduce with seed and round count.
+Verification: 4 focused and 67 full tests passed. Import smoke and whitespace checks passed. All 10,000 purchases and streaks matched an independent scheduler calculation.
+GitHub: Last check showed main at 4429dbb and feat/shop-salvage-fee at a951082. Later dependent commits are local. CI unverified.
+Next: Review the combined phase diff against main and obtain approval for GitHub integration before starting another phase.

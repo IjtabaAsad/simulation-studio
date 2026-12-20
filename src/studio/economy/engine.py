@@ -54,7 +54,10 @@ def _resolve(w: World, a: Agent, operation: str) -> str:
             return "capacity"
         a.blade -= 1
         a.cash -= w.fee
-        w.treasury += w.fee
+        if w.fee_recipient == "shop":
+            w.shop += w.fee
+        else:
+            w.treasury += w.fee
         a.job = Job(w.tick + 1, "ore", w.yield_qty)
 
     elif operation == "sell":
