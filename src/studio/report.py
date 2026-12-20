@@ -6,7 +6,7 @@ from html import escape
 from pathlib import Path
 
 from .economy.comparison import (
-    STRATEGIES, TWO_PLAYER, Cycle, Scenario, completion_counts, cycle_commands, final_commands,
+    SAMPLE_SEED, STRATEGIES, TWO_PLAYER, Cycle, Scenario, completion_counts, cycle_commands, final_commands,
 )
 from .economy.engine import BATCH, BUY_COST, SALE_PRICE, Event
 
@@ -265,11 +265,16 @@ def _detail(s: Scenario, row: Cycle) -> str:
 
 def _sweep_html(runs: tuple[Scenario, ...]) -> str:
     sample = runs[0]
-    first, last = sample.seed_range
+    if sample.sample_size is not None:
+        selection = f"One seed per interval across the 32-bit range (sampler seed {SAMPLE_SEED})"
+    else:
+        first, last = sample.seed_range
+        selection = f"Seeds {first} to {last}"
+    counts = completion_counts(runs)
     start = sample.initial
     stock = "unlimited" if start.stock is None else start.stock
     rows = []
-    for row in completion_counts(runs):
+    for row in counts:
         a = (row["a_only"] + row["both"]) / row["trials"]
         b = (row["b_only"] + row["both"]) / row["trials"]
         rows.append(f"""<tr><th scope="row">{escape(row['scenario'])}</th>
@@ -283,9 +288,9 @@ def _sweep_html(runs: tuple[Scenario, ...]) -> str:
 <a href="replay.json" download>Replay JSON</a></nav></header>
 <h1>Shared route completion</h1>
 <p class="lead">{escape(finding(runs))}</p>
-<p>Seeds {first} to {last} &middot; Salvage cycles {len(sample.cycles)} &middot; Ore {stock}
+<p>{selection} &middot; Salvage cycles {len(sample.cycles)} &middot; Ore {stock}
 &middot; Opening coins A {start.agents['A'].cash}, B {start.agents['B'].cash}</p>
-<div class="scroll"><table><caption>{last - first + 1:,} runs per scenario</caption>
+<div class="scroll"><table><caption>{counts[0]['trials']:,} runs per scenario</caption>
 <thead><tr><th>Scenario</th><th>A only</th><th>B only</th><th>Both</th><th>Neither</th>
 <th>A finished</th><th>B finished</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>
 <p>Each player must complete every action and receive a new final blade. Both players
@@ -294,7 +299,7 @@ get credit when they finish together. Percentages describe only these seeds and 
 
 
 def render_html(runs: tuple[Scenario, ...]) -> str:
-    if runs[0].seed_range is not None:
+    if runs[0].is_sweep:
         return _sweep_html(runs)
     start = runs[0].initial
     strategy = runs[0].strategy
@@ -394,8 +399,11 @@ def export(runs: tuple[Scenario, ...], directory: Path) -> None:
     finish = final_commands(strategy)
     if finish:
         bundle.update(format_version=3, commands_after_cycles=finish)
+    if runs[0].sample_size is not None:
+        bundle["sampling"] = {"method": "stratified-u32", "size": runs[0].sample_size,
+                              "sampler_seed": SAMPLE_SEED}
     directory.mkdir(parents=True, exist_ok=False)
-    if runs[0].seed_range is not None:
+    if runs[0].is_sweep:
         summary = completion_counts(runs)
         with (directory / "summary.csv").open("x", encoding="utf-8", newline="") as out:
             writer = csv.DictWriter(out, fieldnames=list(summary[0]))

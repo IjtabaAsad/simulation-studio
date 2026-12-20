@@ -17,14 +17,18 @@ def main() -> None:
     parser.add_argument("--cycles", type=int, default=3, help="attempts per scenario (default 3)")
     parser.add_argument("--starting-cash", type=int, default=9, help="opening coins for A (default 9)")
     parser.add_argument("--stock", type=int, help="initial ore supply (default unlimited)")
-    parser.add_argument("--seeds", nargs=2, type=int, metavar=("FIRST", "LAST"),
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--sample-seeds", type=int, metavar="N",
+                           help="sample N seeds across the full 32-bit range for shared runs")
+    selection.add_argument("--seeds", nargs=2, type=int, metavar=("FIRST", "LAST"),
                         help="inclusive seed range for shared runs")
     parser.add_argument("--out", type=Path, help="new report directory")
     args = parser.parse_args()
     try:
         runs = compare(args.cycles, stock=args.stock, strategy=args.strategy,
                        starting_cash=args.starting_cash,
-                       seed_range=tuple(args.seeds) if args.seeds else None)
+                       seed_range=tuple(args.seeds) if args.seeds else None,
+                       sample_size=args.sample_seeds)
         target = args.out or Path("reports/comparison")
         if args.out is None:
             number = 1
@@ -39,7 +43,7 @@ def main() -> None:
 
     print(f"Starting cash for A: {args.starting_cash}")
     print(finding(runs))
-    if args.seeds:
+    if runs[0].is_sweep:
         print(f"{'Scenario':<16} {'A only':>8} {'B only':>8} {'Both':>8} {'Neither':>8}")
         for row in completion_counts(runs):
             print("{scenario:<16} {a_only:>8} {b_only:>8} {both:>8} {neither:>8}".format(**row))

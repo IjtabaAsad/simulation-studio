@@ -405,6 +405,50 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual(end.checkpoint(), item["final"])
                 self.assertEqual([list(e) for e in events], item["events"])
 
+    def test_stratified_shared_seeds_cover_the_domain(self):
+        size = 17
+        runs = compare(1, strategy="shared", stock=6, sample_size=size)
+        self.assertEqual(runs, compare(1, strategy="shared", stock=6, sample_size=size))
+        seeds = [s.initial.rng for s in runs[:size]]
+        self.assertEqual([s.initial.rng for s in runs], seeds * 4)
+        for i, seed in enumerate(seeds):
+            self.assertLessEqual(i * 2**32 // size, seed)
+            self.assertLess(seed, (i + 1) * 2**32 // size)
+        for row in completion_counts(runs)[1:]:
+            self.assertEqual(row["a_only"] + row["b_only"], size)
+        self.assertEqual(len(compare(1, strategy="shared", sample_size=1)), 4)
+
+    def test_stratified_seed_validation(self):
+        for size in (0, -1, True, 2.5, 2**32 + 1):
+            with self.subTest(size=size), self.assertRaises(ValueError):
+                compare(strategy="shared", sample_size=size)
+        with self.assertRaises(ValueError):
+            compare(strategy="shared", sample_size=2, seed_range=(1, 2))
+        with self.assertRaises(ValueError):
+            compare(strategy="competition", sample_size=2)
+
+    def test_stratified_report_replays_recorded_seeds(self):
+        runs = compare(1, strategy="shared", stock=6, sample_size=5)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "sample"
+            export(runs, target)
+            bundle = json.loads((target / "replay.json").read_text(encoding="utf-8"))
+            self.assertEqual(bundle["sampling"], {
+                "method": "stratified-u32", "size": 5, "sampler_seed": 42,
+            })
+            self.assertEqual(bundle["format_version"], 3)
+            for item, scenario in zip(bundle["runs"], runs, strict=True):
+                self.assertEqual(item["initial"]["rng"], scenario.initial.rng)
+                end, events = run(World.restore(item["initial"]),
+                                  bundle["commands_per_cycle"] + bundle["commands_after_cycles"])
+                self.assertEqual(end.checkpoint(), item["final"])
+                self.assertEqual([list(e) for e in events], item["events"])
+            html = (target / "index.html").read_text(encoding="utf-8")
+            self.assertIn("32-bit range", html)
+            self.assertIn("5 runs per scenario", html)
+            with (target / "summary.csv").open(encoding="utf-8", newline="") as f:
+                self.assertEqual([r["trials"] for r in csv.DictReader(f)], ["5"] * 4)
+
     def test_invalid_arguments(self):
         for value in (True, 0, -1, 1.5):
             with self.subTest(cycles=value), self.assertRaises(ValueError):

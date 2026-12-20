@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from functools import cached_property
 from itertools import chain, repeat
+from random import Random
 
 from .engine import BUY_COST, Event, run, step
 from .state import Agent, World
@@ -16,6 +17,7 @@ STRATEGIES = {
 TWO_PLAYER = ("competition", "shared")
 # The first contested tick gives A priority with 42 and B priority with 1000.
 COMPETITION_SEEDS = (42, 1000)
+SAMPLE_SEED = 42
 SCENARIOS = (
     ("Baseline", 2, 0, "treasury"),
     ("Patch", 3, 0, "treasury"),
@@ -68,6 +70,11 @@ class Scenario:
     minimum_cash: int | None = None
     cash_blocker: Event | None = None
     seed_range: tuple[int, int] | None = None
+    sample_size: int | None = None
+
+    @property
+    def is_sweep(self) -> bool:
+        return self.seed_range is not None or self.sample_size is not None
 
     @property
     def label(self) -> str:
@@ -158,7 +165,8 @@ def _mixed_minimum(
 
 
 def _simulate(
-    name: str, initial: World, count: int, strategy: str, seed_range: tuple[int, int] | None
+    name: str, initial: World, count: int, strategy: str,
+    seed_range: tuple[int, int] | None, sample_size: int | None,
 ) -> Scenario:
     current = initial
     rows = []
@@ -180,13 +188,24 @@ def _simulate(
         progression = rows.pop()
         minimum, blocker = _mixed_minimum(initial, count, strategy)
         return Scenario(name, initial, current, tuple(rows), strategy, progression,
-                        minimum_cash=minimum, cash_blocker=blocker, seed_range=seed_range)
+                        minimum_cash=minimum, cash_blocker=blocker,
+                        seed_range=seed_range, sample_size=sample_size)
     return Scenario(name, initial, current, tuple(rows), strategy)
+
+
+def stratified_seeds(size: int) -> Iterator[int]:
+    """Choose one seed per disjoint interval without touching the simulation RNG."""
+    space = 1 << 32
+    if type(size) is not int or not 1 <= size <= space:
+        raise ValueError("Sample size must be an integer from 1 to 4294967296")
+    sampler = Random(SAMPLE_SEED)
+    for i in range(size):
+        yield sampler.randrange(i * space // size, (i + 1) * space // size)
 
 
 def compare(
     cycles: int = 3, *, stock: int | None = None, strategy: str = "salvage", starting_cash: int = 9,
-    seed_range: tuple[int, int] | None = None,
+    seed_range: tuple[int, int] | None = None, sample_size: int | None = None,
 ) -> tuple[Scenario, ...]:
     """Attempt the full strategy each cycle, including after any rejection."""
     if strategy not in STRATEGIES:
@@ -194,7 +213,11 @@ def compare(
     if type(cycles) is not int or cycles < 1:
         raise ValueError("cycles must be a positive integer")
     seeds = COMPETITION_SEEDS if strategy in TWO_PLAYER else (42,)
-    if seed_range is not None:
+    if sample_size is not None:
+        if strategy != "shared" or seed_range is not None:
+            raise ValueError("Sampling requires shared runs without a consecutive seed range")
+        seeds = tuple(stratified_seeds(sample_size))
+    elif seed_range is not None:
         if strategy != "shared":
             raise ValueError("A seed range requires the shared strategy")
         first, last = seed_range
@@ -205,7 +228,7 @@ def compare(
         _simulate(
             name, World(rng=seed, stock=stock, yield_qty=qty, fee=fee, fee_recipient=recipient,
                         agents={"A": Agent(cash=starting_cash), "B": Agent()}),
-            cycles, strategy, seed_range,
+            cycles, strategy, seed_range, sample_size,
         )
         for name, qty, fee, recipient in SCENARIOS
         for seed in seeds

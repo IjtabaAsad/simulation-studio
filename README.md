@@ -147,6 +147,18 @@ metrics and v3 replays retain every run. Memory and file size grow with seeds an
 Compare separate ranges before interpreting the split. Consecutive seeds can produce
 different completion rates even at identical prices and stock.
 
+### Sample the full seed range
+
+Run `.\.venv\Scripts\python.exe compare.py --strategy shared --cycles 1 --stock 6 --sample-seeds 2000`
+or pass `sample_size=2000` to `compare` with the shared strategy. Choose either
+`--sample-seeds` or `--seeds`. For a sample of N, interval i starts at
+`floor(i * 2**32 / N)` and ends before the next boundary. A separate Python
+`Random(42)` draws one seed per interval. All scenarios reuse the same seeds.
+
+Sampled replay v3 bundles add optional `sampling` metadata with the method, size
+and sampler seed. Replay each recorded initial state directly. No resampling is needed.
+The output describes one sample under the selected stock, cash and cycle settings.
+
 ## Compatibility
 
 The comparison now returns four scenarios. The former Remedy row is named Treasury fee. Version 2 exports include a fee_recipient metric. World(fee=1) still pays the treasury. Use World(fee=1, fee_recipient="shop") to credit the shop on accepted salvage. Older checkpoints without feeRecipient restore with the treasury default.
