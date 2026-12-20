@@ -254,3 +254,29 @@ def completion_counts(runs: tuple[Scenario, ...]) -> list[dict]:
             outcome = "b_only" if s.b_route_completed else "neither"
         row[outcome] += 1
     return list(counts.values())
+
+
+def priority_counts(runs: tuple[Scenario, ...]) -> list[dict]:
+    """Group new blade deliveries by the resolver's first purchase order."""
+    counts = {}
+    for s in runs:
+        if s.strategy != "shared":
+            raise ValueError("Opening priority requires both players from the first cycle")
+        first, second = (e.actor for e in s.cycles[0].events if e.kind == "buy")
+        if s.name not in counts:
+            counts[s.name] = dict(scenario=s.name, trials=0, a_first=0, same_priority=0,
+                                  first_only=0, second_only=0, both=0, neither=0,
+                                  first_finished=0, second_finished=0)
+        row = counts[s.name]
+        row["trials"] += 1
+        row["a_first"] += first == "A"
+        row["same_priority"] += first == s.purchases[0].actor
+        if s.delivered(first):
+            outcome = "both" if s.delivered(second) else "first_only"
+        else:
+            outcome = "second_only" if s.delivered(second) else "neither"
+        row[outcome] += 1
+        finished = {"A": s.route_completed, "B": s.b_route_completed}
+        row["first_finished"] += finished[first]
+        row["second_finished"] += finished[second]
+    return list(counts.values())

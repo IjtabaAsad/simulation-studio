@@ -172,6 +172,20 @@ the counts for each scenario and sampler seed. Each subfolder retains the full v
 replays and metrics. Disk usage grows with batch count. The results describe these
 settings and do not prove fairness for other strategies or conditions.
 
+### Opening priority and later blade access
+
+Shared seed sweeps and batch reports include `priority.csv`. First and second refer to
+the resolver order of the first buy attempts, including rejected attempts. `a_first`
+counts runs where A went first. `same_priority` counts runs where the same player
+went first on both the opening and final purchases. `first_only`, `second_only`,
+`both` and `neither` count new final blade deliveries. `first_finished` and
+`second_finished` require the full route. The batch overview pools counts across batches.
+
+Run `.\.venv\Scripts\python.exe compare.py --strategy shared --cycles 3 --stock 14 --sample-seeds 1000`.
+For N cycles, use 4N + 2 ore to leave one final batch if both players buy every cycle.
+Reuse the same sample size and sampler seed across horizons. These paired observations
+measure association with opening order. They do not isolate a causal effect.
+
 ## Compatibility
 
 The comparison now returns four scenarios. The former Remedy row is named Treasury fee. Version 2 exports include a fee_recipient metric. World(fee=1) still pays the treasury. Use World(fee=1, fee_recipient="shop") to credit the shop on accepted salvage. Older checkpoints without feeRecipient restore with the treasury default.

@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from studio.economy import World, run
-from studio.economy.comparison import compare, completion_counts
+from studio.economy.comparison import compare, completion_counts, priority_counts
 from studio.report import export, export_batches, finding, render_html
 
 
@@ -497,6 +497,43 @@ class ComparisonTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 export_batches([batches[0], compare(1, strategy="shared", sample_size=4,
                                                     sampler_seed=45)], target / "different")
+
+    def test_opening_priority_tracks_the_actor_across_cycles(self):
+        for cycles, expected in ((1, (2, 0)), (2, (0, 2))):
+            runs = compare(cycles, strategy="shared", stock=4 * cycles + 2)
+            shop = priority_counts(runs)[-1]
+            self.assertEqual(shop["a_first"], 1)
+            self.assertEqual(shop["same_priority"], expected[0])
+            self.assertEqual((shop["first_only"], shop["second_only"]), expected)
+            self.assertEqual((shop["first_finished"], shop["second_finished"]), expected)
+        with self.assertRaises(ValueError):
+            priority_counts(compare(1, strategy="competition"))
+
+    def test_priority_counts_distinguish_delivery_from_completion(self):
+        for stock, key in ((4, "neither"), (8, "both")):
+            runs = compare(1, strategy="shared", stock=stock)
+            self.assertEqual(priority_counts(runs)[-1][key], 2)
+        patch = priority_counts(compare(51, strategy="shared"))[1]
+        self.assertEqual(patch["both"], 2)
+        self.assertEqual(patch["first_finished"] + patch["second_finished"], 2)
+        low = priority_counts(compare(1, strategy="shared", stock=6, starting_cash=7))[-1]
+        self.assertEqual((low["first_only"], low["second_only"]), (1, 1))
+
+    def test_priority_report_pools_batches(self):
+        batches = [compare(3, strategy="shared", stock=14, sample_size=8, sampler_seed=i)
+                   for i in (42, 43)]
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "priority"
+            export_batches(batches, target)
+            for root, runs in ((target, batches[0] + batches[1]), (target / "batch-1", batches[0])):
+                with (root / "priority.csv").open(encoding="utf-8", newline="") as f:
+                    rows = list(csv.DictReader(f))
+                expected = priority_counts(runs)
+                self.assertEqual(rows, [{k: str(v) for k, v in row.items()} for row in expected])
+                self.assertIn("priority.csv", (root / "index.html").read_text(encoding="utf-8"))
+                for row in expected:
+                    self.assertEqual(sum(row[k] for k in ("first_only", "second_only", "both", "neither")),
+                                     row["trials"])
 
     def test_invalid_arguments(self):
         for value in (True, 0, -1, 1.5):

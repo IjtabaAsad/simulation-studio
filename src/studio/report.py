@@ -9,7 +9,8 @@ from pathlib import Path
 from statistics import stdev
 
 from .economy.comparison import (
-    STRATEGIES, TWO_PLAYER, Cycle, Scenario, completion_counts, cycle_commands, final_commands,
+    STRATEGIES, TWO_PLAYER, Cycle, Scenario, completion_counts, cycle_commands,
+    final_commands, priority_counts,
 )
 from .economy.engine import BATCH, BUY_COST, SALE_PRICE, Event
 
@@ -266,6 +267,28 @@ def _detail(s: Scenario, row: Cycle) -> str:
     <td class="result"><details><summary>{status}</summary><ol>{trace}</ol></details></td></tr>"""
 
 
+def _priority_table(counts: list[dict]) -> str:
+    rows = []
+    for row in counts:
+        total = row["trials"]
+        first = (row["first_only"] + row["both"]) / total
+        second = (row["second_only"] + row["both"]) / total
+        rows.append(f"""<tr><th scope="row">{escape(row['scenario'])}</th>
+<td>{row['same_priority'] / total:.2%}</td><td>{first:.2%}</td><td>{second:.2%}</td>
+<td>{row['both']}</td><td>{row['neither']}</td>
+<td>{row['first_finished'] / total:.2%}</td><td>{row['second_finished'] / total:.2%}</td></tr>""")
+    return f"""<h2>Opening priority and final delivery</h2>
+<p>First and second refer to the order of the opening purchase attempts, even if rejected.
+Repeat priority means the first player also went first at the final purchase.</p>
+<div class="scroll"><table><caption>New blades and full routes by opening order</caption>
+<thead><tr><th>Scenario</th><th>Repeat priority</th><th>First blade</th><th>Second blade</th>
+<th>Both received</th><th>Neither received</th><th>First finished</th><th>Second finished</th>
+</tr></thead><tbody>{''.join(rows)}</tbody></table></div>
+<p>Blade rates include every new final delivery. Finishing requires every action to succeed.
+These figures describe an association for the sampled seeds.
+<a href="priority.csv" download>Download priority counts</a></p>"""
+
+
 def _sweep_html(runs: tuple[Scenario, ...]) -> str:
     sample = runs[0]
     if sample.sample_size is not None:
@@ -298,6 +321,7 @@ def _sweep_html(runs: tuple[Scenario, ...]) -> str:
 <th>A finished</th><th>B finished</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>
 <p>Each player must complete every action and receive a new final blade. Both players
 get credit when they finish together. Percentages describe only these seeds and settings.</p>
+{_priority_table(priority_counts(runs))}
 </main></body></html>"""
 
 
@@ -387,6 +411,13 @@ ol{padding-left:24px;font:14px/1.7 Consolas,monospace}
 """
 
 
+def _write_priority(directory: Path, rows: list[dict]) -> None:
+    with (directory / "priority.csv").open("x", encoding="utf-8", newline="") as out:
+        writer = csv.DictWriter(out, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def export(runs: tuple[Scenario, ...], directory: Path) -> None:
     """Create a new directory so a prior comparison is never overwritten."""
     strategy = runs[0].strategy
@@ -407,6 +438,7 @@ def export(runs: tuple[Scenario, ...], directory: Path) -> None:
                               "sampler_seed": runs[0].sampler_seed}
     directory.mkdir(parents=True, exist_ok=False)
     if runs[0].is_sweep:
+        _write_priority(directory, priority_counts(runs))
         summary = completion_counts(runs)
         with (directory / "summary.csv").open("x", encoding="utf-8", newline="") as out:
             writer = csv.DictWriter(out, fieldnames=list(summary[0]))
@@ -425,6 +457,7 @@ def export_batches(batches: Iterable[tuple[Scenario, ...]], directory: Path) -> 
     """Export each batch separately and retain only counts for the combined report."""
     rows = []
     links = []
+    totals = {}
     seen = set()
     for index, runs in enumerate(batches, 1):
         if not runs or runs[0].sample_size is None:
@@ -443,6 +476,11 @@ def export_batches(batches: Iterable[tuple[Scenario, ...]], directory: Path) -> 
         links.append(f'<a href="{folder}/index.html">Batch {index} (seed {sample.sampler_seed})</a>')
         for counts in completion_counts(runs):
             rows.append(dict(batch=index, sampler_seed=sample.sampler_seed, **counts))
+        for row in priority_counts(runs):
+            name = row.pop("scenario")
+            total = totals.setdefault(name, {"scenario": name})
+            for key, value in row.items():
+                total[key] = total.get(key, 0) + value
         del runs
     if not rows:
         raise ValueError("Expected sampled batches")
@@ -450,10 +488,13 @@ def export_batches(batches: Iterable[tuple[Scenario, ...]], directory: Path) -> 
         writer = csv.DictWriter(out, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    (directory / "index.html").write_text(_batch_html(rows, links, sample), encoding="utf-8")
+    priority = list(totals.values())
+    _write_priority(directory, priority)
+    html = _batch_html(rows, links, sample, priority)
+    (directory / "index.html").write_text(html, encoding="utf-8")
 
 
-def _batch_html(rows: list[dict], links: list[str], sample: Scenario) -> str:
+def _batch_html(rows: list[dict], links: list[str], sample: Scenario, priority: list[dict]) -> str:
     table = []
     for name in dict.fromkeys(row["scenario"] for row in rows):
         group = [row for row in rows if row["scenario"] == name]
@@ -482,5 +523,6 @@ Opening coins A {start.agents['A'].cash}, B {start.agents['B'].cash}</p>
 <p>Each batch samples the entire 32-bit range with a different sampler seed.
 Standard deviation measures how much completion rates vary between batches, in percentage
 points. Both players get credit when they finish together.</p>
+{_priority_table(priority)}
 <h2>Batch reports and replays</h2><ul>{''.join(f'<li>{link}</li>' for link in links)}</ul>
 </main></body></html>"""

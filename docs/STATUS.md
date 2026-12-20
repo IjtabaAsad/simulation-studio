@@ -1,9 +1,9 @@
 # Current handoff
-Branch: feat/sample-batches based on local feat/stratified-seeds (0b51b2a).
+Branch: feat/opening-priority based on local feat/sample-batches (9894df5).
 GitHub: Last check showed main at 4429dbb and feat/shop-salvage-fee at a951082. Later branches local only. CI unverified.
-Milestone: Shared sampling supports repeatable batches, linked v3 reports, aggregate CSV and between-batch variation.
-Run: `.\.venv\Scripts\python.exe compare.py --strategy shared --cycles 1 --stock 6 --sample-seeds 2000 --batches 10`.
-Result: At nine coins each, patch and both fees gave A 10,067 and B 9,933 finishes per 20,000 runs. A ranged from 48.25% to 52.20%. Sample standard deviation was 1.15 percentage points. Baseline had no finishes.
-Limits: Fixed scripts and conditions do not establish general fairness. Full batch replays use substantial disk space.
-Tests: 32 focused and 60 full tests passed. Import smoke, diff checks, 80,000 replay and outcome checks passed. Aggregate percentages verified against counts.
-Next: Test how the first buyer's priority relates to final blade access across multiple salvage cycles.
+Milestone: Shared sweeps and batches report new final blade deliveries and full routes by opening buy order in HTML and priority.csv.
+Run: `.\.venv\Scripts\python.exe compare.py --strategy shared --cycles 3 --stock 14 --sample-seeds 1000`.
+Result: With nine coins each, the same 1,000 seeds and one final batch of ore, the shop fee gave the opening player 476, 484 and 500 final blades after 1, 3 and 10 cycles respectively.
+Limits: Seeded order is observational. Initial stock was 6, 14 and 42 to hold final scarcity fixed. No engine or replay changes.
+Tests: 35 focused and 63 full tests passed. Import smoke and diff checks passed. Priority totals verified against 12,000 run ledgers.
+Next: Measure how repeated stock shortages affect consecutive missed purchases for each player.
