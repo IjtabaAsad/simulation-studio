@@ -1,6 +1,6 @@
 # Simulation Studio
 
-Economy Lab compares a baseline economy, a profitable salvage patch and a one-coin fee remedy. The headless Python engine supports two agents (A and B), one recipe and a shop with a finite wallet.
+Economy Lab compares a baseline economy, a profitable salvage patch and two ways to route a one-coin salvage fee. The headless Python engine supports two agents (A and B), one recipe and a shop with a finite wallet.
 
 ## Local setup on Windows
 
@@ -25,7 +25,7 @@ For offline checks without pytest, run the import test and the fixture and engin
 
 Keep the source bundle and reference documents local. See [current progress](docs/STATUS.md).
 
-## Compare three scenarios
+## Compare four scenarios
 
 From the repository root in PowerShell, generate an offline report.
 
@@ -41,9 +41,12 @@ The default run gives each scenario three attempts, or 12 ticks. A buys two ore,
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Baseline | 2 | 0 | 1/3 | -2 | 102 | 0 |
 | Patch | 3 | 0 | 3/3 | +3 | 97 | 0 |
-| Remedy | 3 | 1 | 3/3 | 0 | 97 | 3 |
+| Treasury fee | 3 | 1 | 3/3 | 0 | 97 | 3 |
+| Shop fee | 3 | 1 | 3/3 | 0 | 100 | 0 |
 
-After the first baseline sale A has seven coins and cannot afford another eight-coin purchase. The fee removes A's gain but the shop still loses one coin per completed cycle. The report counts an attempt as complete only if all four actions succeed. Cash changes exclude remaining inventory.
+After the first baseline sale A has seven coins and cannot afford another eight-coin purchase. Both fees remove A's gain. The treasury fee drains one coin from the shop on each completed cycle. With the shop fee, the shop collects eight coins for ore and one for salvage before paying nine on resale. The report counts an attempt as complete only if all four actions succeed. Cash changes exclude remaining inventory.
+
+At 101 attempts with unlimited ore, the patch and treasury fee both fail the last sale. The shop has only eight coins after the last purchase. The shop fee covers the ninth coin and all 101 sales succeed. This result applies to the scripted strategy and prices above.
 
 To limit the initial stock or change the horizon, use the optional arguments below. An explicit output directory must be new.
 
@@ -52,6 +55,10 @@ To limit the initial stock or change the horizon, use the optional arguments bel
 ```
 
 Python callers can use `studio.economy.comparison.compare(cycles=3, stock=None)`. To reproduce an exported run, decode the JSON and call `run(World.restore(item["initial"]), bundle["commands_per_cycle"] * bundle["attempts"])` for each item in `bundle["runs"]`.
+
+## Compatibility
+
+The comparison now returns four scenarios. The former Remedy row is named Treasury fee. Version 2 exports include a fee_recipient metric. World(fee=1) still pays the treasury. Use World(fee=1, fee_recipient="shop") to credit the shop on accepted salvage. Older checkpoints without feeRecipient restore with the treasury default.
 
 ## Engine contract
 

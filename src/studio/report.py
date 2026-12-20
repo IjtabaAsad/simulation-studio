@@ -26,7 +26,9 @@ def metrics(scenario: Scenario, row: Cycle) -> dict:
     del fields["events"]
     return {
         "scenario": scenario.name, "yield_qty": scenario.initial.yield_qty,
-        "fee": scenario.initial.fee, **fields, "completed": row.completed,
+        "fee": scenario.initial.fee,
+        "fee_recipient": scenario.initial.fee_recipient if scenario.initial.fee else None,
+        **fields, "completed": row.completed,
         "rejections": _reasons(row),
     }
 
@@ -42,26 +44,27 @@ def _record(scenario: Scenario) -> dict:
 
 
 def finding(runs: tuple[Scenario, ...]) -> str:
-    _, patch, remedy = runs
+    baseline, patch, treasury, shop = runs
     if not all(s.cycles[0].completed for s in runs):
         return "The first attempt was blocked. Check the rejected actions before comparing returns."
 
-    def outcome(change: int) -> str:
-        if change == 0:
-            return "breaks even"
-        verb = "earns" if change > 0 else "loses"
-        unit = "coin" if abs(change) == 1 else "coins"
-        return f"{verb} {abs(change)} {unit}"
-
-    b, p, r = (outcome(s.cycles[0].cash_change) for s in runs)
-    paid = remedy.final.treasury - remedy.initial.treasury
-    unit = "coin" if paid == 1 else "coins"
-    wallets = (f"The shop ends with {patch.final.shop} coins in both patched scenarios."
-               if patch.final.shop == remedy.final.shop else
-               f"The shop ends with {patch.final.shop} coins under the patch "
-               f"and {remedy.final.shop} with the remedy.")
-    return (f"On the first cycle A {b} at baseline, {p} with the patch and {r} with the fee. "
-            f"The fee redirects {paid} {unit} to the treasury over the run. {wallets}")
+    attempts = len(shop.cycles)
+    message = (
+        f"On the first cycle A's cash change goes from {baseline.cycles[0].cash_change:+d} "
+        f"coins at baseline to {patch.cycles[0].cash_change:+d} with the patch. "
+        f"The treasury fee brings it to {treasury.cycles[0].cash_change} "
+        f"and the shop fee to {shop.cycles[0].cash_change}. "
+        f"With the shop fee, A completes {shop.completed} of {attempts} attempts. "
+        f"The shop ends with {shop.final.shop} coins versus {treasury.final.shop} "
+        f"when the treasury collects the fee."
+    )
+    for scenario in (treasury, shop):
+        rejected = next((row for row in scenario.cycles if row.rejections), None)
+        if rejected:
+            event = rejected.rejections[0]
+            message += (f" {scenario.name} first failed on cycle {rejected.number} "
+                        f"at {event.kind} ({event.result}).")
+    return message
 
 
 def _summary(s: Scenario, scale: int) -> str:
@@ -161,7 +164,7 @@ ol{padding-left:24px;font:14px/1.7 Consolas,monospace}
 def export(runs: tuple[Scenario, ...], directory: Path) -> None:
     """Create a new directory so a prior comparison is never overwritten."""
     bundle = {
-        "format_version": 1, "model": "ore-cycle-v1", "assumptions": ASSUMPTIONS,
+        "format_version": 2, "model": "ore-cycle-v2", "assumptions": ASSUMPTIONS,
         "batch": BATCH, "buy_cost": BUY_COST, "sale_price": SALE_PRICE,
         "commands_per_cycle": [{"A": op} for op in OPERATIONS],
         "attempts": len(runs[0].cycles), "runs": [_record(s) for s in runs],

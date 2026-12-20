@@ -6,7 +6,12 @@ from .engine import Event, run
 from .state import World
 
 OPERATIONS = ("buy", "craft", "salvage", "sell")
-SCENARIOS = (("Baseline", 2, 0), ("Patch", 3, 0), ("Remedy", 3, 1))
+SCENARIOS = (
+    ("Baseline", 2, 0, "treasury"),
+    ("Patch", 3, 0, "treasury"),
+    ("Treasury fee", 3, 1, "treasury"),
+    ("Shop fee", 3, 1, "shop"),
+)
 
 
 @dataclass(frozen=True)
@@ -71,6 +76,8 @@ def compare(cycles: int = 3, *, stock: int | None = None) -> tuple[Scenario, ...
     if type(cycles) is not int or cycles < 1:
         raise ValueError("cycles must be a positive integer")
     return tuple(
-        _simulate(name, World(stock=stock, yield_qty=qty, fee=fee), cycles)
-        for name, qty, fee in SCENARIOS
+        _simulate(
+            name, World(stock=stock, yield_qty=qty, fee=fee, fee_recipient=recipient), cycles
+        )
+        for name, qty, fee, recipient in SCENARIOS
     )

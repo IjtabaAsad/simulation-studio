@@ -17,11 +17,11 @@ from studio.report import export, finding, render_html
 class ComparisonTests(unittest.TestCase):
     def test_same_horizon_and_currency_conservation(self):
         runs = compare()
-        self.assertEqual([s.final.tick for s in runs], [12, 12, 12])
-        self.assertEqual([s.net for s in runs], [-2, 3, 0])
-        self.assertEqual([s.completed for s in runs], [1, 3, 3])
-        self.assertEqual([s.final.shop for s in runs], [102, 97, 97])
-        self.assertEqual([s.final.treasury for s in runs], [0, 0, 3])
+        self.assertEqual([s.final.tick for s in runs], [12, 12, 12, 12])
+        self.assertEqual([s.net for s in runs], [-2, 3, 0, 0])
+        self.assertEqual([s.completed for s in runs], [1, 3, 3, 3])
+        self.assertEqual([s.final.shop for s in runs], [102, 97, 97, 100])
+        self.assertEqual([s.final.treasury for s in runs], [0, 0, 3, 0])
         for s in runs:
             self.assertEqual(sum(row.cash_change for row in s.cycles), s.net)
             for row in s.cycles:
@@ -40,11 +40,27 @@ class ComparisonTests(unittest.TestCase):
         self.assertIn("buy (stock)", render_html(blocked))
 
     def test_unpaid_sale_is_not_a_completed_cycle(self):
-        patch = compare(101)[1]
+        _, patch, treasury, shop = compare(101)
         last = patch.cycles[-1]
         self.assertEqual(patch.completed, 100)
         self.assertEqual(last.rejections[0].result, "liquidity")
         self.assertEqual((last.ore, last.cash_change), (3, -8))
+
+        self.assertEqual(treasury.completed, 100)
+        self.assertEqual(treasury.cycles[99].shop, 0)
+        self.assertEqual(treasury.cycles[100].rejections[0].result, "liquidity")
+        self.assertEqual(shop.completed, 101)
+        for row in shop.cycles:
+            self.assertEqual((row.cash, row.shop, row.treasury), (9, 100, 0))
+            self.assertEqual((row.ore, row.blades), (0, 0))
+
+    def test_finite_supply_still_limits_shop_fee(self):
+        runs = compare(3, stock=2)
+        shop = runs[-1]
+        self.assertEqual(shop.completed, 1)
+        self.assertEqual(shop.cycles[1].rejections[0].result, "stock")
+        self.assertEqual(shop.final.shop, 100)
+        self.assertIn("Shop fee first failed on cycle 2", finding(runs))
 
     def test_invalid_arguments(self):
         for value in (True, 0, -1, 1.5):
@@ -69,7 +85,10 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual([list(e) for e in events], item["events"])
             with (target / "metrics.csv").open(encoding="utf-8", newline="") as f:
                 rows = list(csv.DictReader(f))
-            self.assertEqual(len(rows), 9)
+            self.assertEqual(bundle["format_version"], 2)
+            self.assertEqual(len(rows), 12)
+            self.assertEqual(rows[6]["fee_recipient"], "treasury")
+            self.assertEqual(rows[9]["fee_recipient"], "shop")
             self.assertIn("t5 buy (cash)", rows[1]["rejections"])
             self.assertEqual(rows[1]["completed"], "False")
             for row, cycle in zip(rows, (c for s in runs for c in s.cycles), strict=True):
@@ -77,7 +96,7 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual(int(row["shop"]), cycle.shop)
                 self.assertEqual(int(row["treasury"]), cycle.treasury)
             html = (target / "index.html").read_text(encoding="utf-8")
-            self.assertEqual(html.count("<details>"), 9)
+            self.assertEqual(html.count("<details>"), 12)
             self.assertIn("t5 buy (cash)", html)
             with self.assertRaises(FileExistsError):
                 export(compare(1), target)

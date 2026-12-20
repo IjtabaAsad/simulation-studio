@@ -31,9 +31,9 @@ def main() -> None:
         parser.error(str(error))
 
     print(finding(runs))
-    print(f"{'Scenario':<12} {'A':>5} {'Net':>6} {'Shop':>6} {'Treasury':>10} {'Completed':>11}")
+    print(f"{'Scenario':<14} {'A':>5} {'Net':>6} {'Shop':>6} {'Treasury':>10} {'Completed':>11}")
     for s in runs:
-        print(f"{s.name:<12} {s.final.agents['A'].cash:>5} {s.net:>+6} "
+        print(f"{s.name:<14} {s.final.agents['A'].cash:>5} {s.net:>+6} "
               f"{s.final.shop:>6} {s.final.treasury:>10} {s.completed:>7}/{args.cycles}")
     print((target / "index.html").resolve())
 

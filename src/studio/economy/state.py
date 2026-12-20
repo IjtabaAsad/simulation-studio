@@ -1,6 +1,7 @@
 """Typed state and JSON-compatible checkpoints for the ore economy."""
 
 from dataclasses import asdict, dataclass, field
+from typing import Literal
 
 # Stay within the exact integer range of the reference JSON consumer.
 MAX_INTEGER = (1 << 53) - 1
@@ -38,6 +39,7 @@ class World:
     shop: int = 100
     treasury: int = 0
     agents: dict[str, Agent] = field(default_factory=lambda: {"A": Agent(), "B": Agent()})
+    fee_recipient: Literal["treasury", "shop"] = "treasury"
 
     def __post_init__(self) -> None:
         self.validate()
@@ -51,6 +53,8 @@ class World:
         _check_int("rng", self.rng, (1 << 32) - 1)
         if self.stock is not None:
             _check_int("stock", self.stock)
+        if self.fee_recipient not in ("treasury", "shop"):
+            raise ValueError("Fee recipient must be treasury or shop")
         if not self.yield_qty:
             raise ValueError("Salvage yield must be positive")
         if set(self.agents) != {"A", "B"} or self.agents["A"] is self.agents["B"]:
@@ -72,12 +76,18 @@ class World:
     def checkpoint(self) -> dict:
         """Return an independent snapshot using the reference field names."""
         self.validate()
-        return {("yieldQty" if k == "yield_qty" else k): v for k, v in asdict(self).items()}
+        data = asdict(self)
+        recipient = data.pop("fee_recipient")
+        # Keep legacy treasury checkpoints byte-compatible with the reference.
+        if recipient != "treasury":
+            data["feeRecipient"] = recipient
+        return {("yieldQty" if k == "yield_qty" else k): v for k, v in data.items()}
 
     @classmethod
     def restore(cls, snapshot: dict) -> "World":
         """Rebuild typed records without mutating the decoded checkpoint."""
         data = dict(snapshot)
+        recipient = data.pop("feeRecipient", "treasury")
         if set(data) != {"tick", "seq", "rng", "stock", "cap", "yieldQty", "fee",
                         "shop", "treasury", "agents"}:
             raise ValueError("Unexpected checkpoint fields")
@@ -88,4 +98,6 @@ class World:
             job = record["job"]
             agents[actor] = Agent(record["cash"], record["ore"], record["blade"],
                                   None if job is None else Job(**job))
-        return cls(yield_qty=data.pop("yieldQty"), agents=agents, **data)
+        return cls(
+            yield_qty=data.pop("yieldQty"), agents=agents, fee_recipient=recipient, **data
+        )
