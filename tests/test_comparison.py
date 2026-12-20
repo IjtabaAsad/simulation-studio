@@ -143,6 +143,77 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual([r["phase"] for r in rows], (["salvage"] * 3 + ["progression"]) * 4)
             self.assertIn("Final blade attempt &nbsp; <small>Ticks 13&ndash;15", render_html(runs))
 
+    def test_mixed_cash_minimum_is_tight(self):
+        for count, expected in ((1, [10, 8, 9, 9]), (3, [14, 8, 9, 9])):
+            runs = compare(count, strategy="mixed", starting_cash=0)
+            self.assertEqual([s.minimum_cash for s in runs], expected)
+            self.assertTrue(all(not s.route_completed for s in runs))
+            for index, minimum in enumerate(expected):
+                with self.subTest(cycles=count, scenario=runs[index].name):
+                    at = compare(count, strategy="mixed", starting_cash=minimum)[index]
+                    below = compare(count, strategy="mixed", starting_cash=minimum - 1)[index]
+                    self.assertTrue(at.route_completed)
+                    self.assertEqual(at.final.agents["A"].blade, 1)
+                    self.assertFalse(below.route_completed)
+                    self.assertEqual(at.initial.agents["B"].cash, 9)
+                    self.assertEqual(at.initial.money(), at.final.money())
+                    self.assertEqual(at.minimum_cash, below.minimum_cash)
+
+    def test_rejected_salvage_leaves_a_blade_but_fails_route(self):
+        runs = compare(1, strategy="mixed", starting_cash=8)
+        shop = runs[-1]
+        self.assertEqual(shop.cycles[0].rejections[0].result, "cash")
+        self.assertEqual(shop.final.agents["A"].blade, 1)
+        self.assertFalse(shop.route_completed)
+        self.assertTrue(runs[1].route_completed)
+        self.assertIn("t3 salvage (cash)", finding(runs))
+        self.assertIn("At 8 coins", render_html(runs))
+
+    def test_more_cash_cannot_fix_stock_or_shop_liquidity(self):
+        limited = compare(1, strategy="mixed", stock=3, starting_cash=0)
+        for s in limited:
+            self.assertIsNone(s.minimum_cash)
+            self.assertEqual((s.cash_blocker.tick, s.cash_blocker.result), (5, "stock"))
+        self.assertIn("t5 buy (stock)", render_html(limited))
+        exact = compare(1, strategy="mixed", stock=4)
+        self.assertEqual([s.minimum_cash for s in exact], [10, 8, 9, 9])
+        baseline, patch, treasury, shop = compare(101, strategy="mixed", starting_cash=210)
+        self.assertEqual(baseline.minimum_cash, 210)
+        self.assertTrue(baseline.route_completed)
+        for s in (patch, treasury):
+            self.assertIsNone(s.minimum_cash)
+            self.assertEqual((s.cash_blocker.tick, s.cash_blocker.result), (404, "liquidity"))
+            self.assertFalse(s.route_completed)
+        self.assertEqual(shop.minimum_cash, 9)
+        self.assertTrue(shop.route_completed)
+
+    def test_custom_cash_replay_and_metrics(self):
+        runs = compare(1, strategy="mixed", starting_cash=8)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "cash"
+            export(runs, target)
+            with (target / "metrics.csv").open(encoding="utf-8", newline="") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(rows[-1]["starting_cash"], "8")
+            self.assertEqual(rows[-1]["minimum_cash"], "9")
+            self.assertEqual(rows[-1]["route_completed"], "False")
+            bundle = json.loads((target / "replay.json").read_text(encoding="utf-8"))
+            item = bundle["runs"][-1]
+            start = World.restore(item["initial"])
+            self.assertEqual(start.agents["A"].cash, 8)
+            end, events = run(start, bundle["commands_per_cycle"] + bundle["commands_after_cycles"])
+            self.assertEqual(end.checkpoint(), item["final"])
+            self.assertEqual([list(e) for e in events], item["events"])
+
+    def test_starting_cash_validation(self):
+        for value in (-1, True, 0.5, 2**53):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                compare(strategy="mixed", starting_cash=value)
+        for strategy in ("trade", "salvage"):
+            runs = compare(1, strategy=strategy, starting_cash=7)
+            self.assertTrue(all(s.initial.agents["A"].cash == 7 for s in runs))
+            self.assertTrue(all(s.completed == 0 for s in runs))
+
     def test_invalid_arguments(self):
         for value in (True, 0, -1, 1.5):
             with self.subTest(cycles=value), self.assertRaises(ValueError):

@@ -1,10 +1,12 @@
 """Paired runs of the same scripted strategy at equal tick horizons."""
 
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from functools import cached_property
 from itertools import chain, repeat
 
-from .engine import Event, run
-from .state import World
+from .engine import BUY_COST, Event, run, step
+from .state import Agent, World
 
 OPERATIONS = ("buy", "craft", "salvage", "sell")
 STRATEGIES = {"salvage": OPERATIONS, "trade": ("buy", "sell"), "mixed": OPERATIONS}
@@ -48,6 +50,15 @@ class Scenario:
     cycles: tuple[Cycle, ...]
     strategy: str = "salvage"
     progression: Cycle | None = None
+    minimum_cash: int | None = None
+    cash_blocker: Event | None = None
+
+    @cached_property
+    def route_completed(self) -> bool:
+        if self.progression is None:
+            return self.completed == len(self.cycles)
+        return (self.completed == len(self.cycles) and self.progression.completed
+                and self.progression.blades > self.cycles[-1].blades)
 
     @property
     def ledger(self) -> tuple[Cycle, ...]:
@@ -67,13 +78,35 @@ def final_commands(strategy: str) -> list[dict[str, str]]:
     return [{"A": "buy"}, {"A": "craft"}, {}] if strategy == "mixed" else []
 
 
+def _phases(count: int, strategy: str) -> Iterator[list[dict[str, str]]]:
+    commands = [{"A": op} for op in STRATEGIES[strategy]]
+    yield from repeat(commands, count)
+    finish = final_commands(strategy)
+    if finish:
+        yield finish
+
+
+def _mixed_minimum(initial: World, count: int) -> tuple[int | None, Event | None]:
+    """Measure peak spending on a fully funded route, stopping at any rejection."""
+    # Cover every charge even without sales. Until a rejection, changing only
+    # A's opening cash shifts every A balance equally and leaves all prices fixed.
+    budget = count * (BUY_COST + initial.fee) + BUY_COST
+    funded = replace(initial.agents["A"], cash=budget)
+    current = replace(initial, agents={**initial.agents, "A": funded})
+    lowest = budget
+    for commands in chain.from_iterable(_phases(count, "mixed")):
+        current, events = step(current, commands)
+        for event in events:
+            if event.kind != "complete" and event.result != "ok":
+                return None, event
+        lowest = min(lowest, current.agents["A"].cash)
+    return budget - lowest, None
+
+
 def _simulate(name: str, initial: World, count: int, strategy: str) -> Scenario:
     current = initial
     rows = []
-    finish = final_commands(strategy)
-    commands = [{"A": op} for op in STRATEGIES[strategy]]
-    phases = chain(repeat(commands, count), [finish] if finish else [])
-    for number, phase in enumerate(phases, start=1):
+    for number, phase in enumerate(_phases(count, strategy), start=1):
         previous = current
         current, events = run(previous, phase)
         agent = current.agents["A"]
@@ -84,12 +117,16 @@ def _simulate(name: str, initial: World, count: int, strategy: str) -> Scenario:
             treasury=current.treasury, treasury_change=current.treasury - previous.treasury,
             stock=current.stock, ore=agent.ore, blades=agent.blade, events=tuple(events),
         ))
-    progression = rows.pop() if finish else None
-    return Scenario(name, initial, current, tuple(rows), strategy, progression)
+    if strategy == "mixed":
+        progression = rows.pop()
+        minimum, blocker = _mixed_minimum(initial, count)
+        return Scenario(name, initial, current, tuple(rows), strategy, progression,
+                        minimum_cash=minimum, cash_blocker=blocker)
+    return Scenario(name, initial, current, tuple(rows), strategy)
 
 
 def compare(
-    cycles: int = 3, *, stock: int | None = None, strategy: str = "salvage"
+    cycles: int = 3, *, stock: int | None = None, strategy: str = "salvage", starting_cash: int = 9
 ) -> tuple[Scenario, ...]:
     """Attempt the full strategy each cycle, including after any rejection."""
     if strategy not in STRATEGIES:
@@ -98,7 +135,8 @@ def compare(
         raise ValueError("cycles must be a positive integer")
     return tuple(
         _simulate(
-            name, World(stock=stock, yield_qty=qty, fee=fee, fee_recipient=recipient),
+            name, World(stock=stock, yield_qty=qty, fee=fee, fee_recipient=recipient,
+                        agents={"A": Agent(cash=starting_cash), "B": Agent()}),
             cycles, strategy,
         )
         for name, qty, fee, recipient in SCENARIOS

@@ -76,7 +76,24 @@ one. Both deliver one blade. A rejected purchase can still lead to a craft from 
 Mixed reports use replay v3. The last ledger row per scenario has `phase=progression`
 and is excluded from `attempts`. The other strategies retain v2.
 
-Python callers can use `studio.economy.comparison.compare(cycles=3, stock=None)`. To reproduce an exported run, decode the JSON and call `run(World.restore(item["initial"]), bundle["commands_per_cycle"] * bundle["attempts"] + bundle.get("commands_after_cycles", []))` for each item in `bundle["runs"]`.
+### Minimum starting cash
+
+Run `.\.venv\Scripts\python.exe compare.py --strategy mixed --cycles 1 --starting-cash 8`.
+The option changes only A's opening coins (default 9) for any strategy. Mixed reports
+also calculate the smallest balance that covers every action and the final blade delivery.
+A separate run funds every purchase and fee up front. Its largest drop below opening
+cash gives the minimum because prices and commands are fixed. A stock or shop liquidity
+rejection on that run means no amount of starting cash can complete the route.
+
+With unlimited ore, one salvage cycle and a final blade require 10 coins at baseline,
+8 with the patch and 9 with either fee. At 8 coins the fee scenarios retain the first
+blade after a rejected salvage. This does not count as completing the route.
+
+Mixed v3 CSV and JSON ledger rows add optional scenario metrics `starting_cash`,
+`minimum_cash`, `cash_blocker` and `route_completed`. A blocked minimum is blank in CSV
+and null in JSON. Only the selected starting balance contributes to replay events.
+
+Python callers can use `studio.economy.comparison.compare(cycles=3, stock=None, strategy="mixed", starting_cash=8)`. To reproduce an exported run, decode the JSON and call `run(World.restore(item["initial"]), bundle["commands_per_cycle"] * bundle["attempts"] + bundle.get("commands_after_cycles", []))` for each item in `bundle["runs"]`.
 
 ## Compatibility
 

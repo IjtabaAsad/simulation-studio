@@ -15,11 +15,13 @@ def main() -> None:
     parser.add_argument("--strategy", choices=STRATEGIES, default="salvage",
                         help="salvage (default), direct trade, or salvage followed by one blade craft")
     parser.add_argument("--cycles", type=int, default=3, help="attempts per scenario (default 3)")
+    parser.add_argument("--starting-cash", type=int, default=9, help="opening coins for A (default 9)")
     parser.add_argument("--stock", type=int, help="initial ore supply (default unlimited)")
     parser.add_argument("--out", type=Path, help="new report directory")
     args = parser.parse_args()
     try:
-        runs = compare(args.cycles, stock=args.stock, strategy=args.strategy)
+        runs = compare(args.cycles, stock=args.stock, strategy=args.strategy,
+                       starting_cash=args.starting_cash)
         target = args.out or Path("reports/comparison")
         if args.out is None:
             number = 1
@@ -32,12 +34,17 @@ def main() -> None:
     except (ValueError, OSError) as error:
         parser.error(str(error))
 
+    print(f"Starting cash for A: {args.starting_cash}")
     print(finding(runs))
     print(f"{'Scenario':<14} {'A':>5} {'Net':>6} {'Shop':>6} {'Treasury':>10} {'Completed':>11}")
     for s in runs:
         print(f"{s.name:<14} {s.final.agents['A'].cash:>5} {s.net:>+6} "
               f"{s.final.shop:>6} {s.final.treasury:>10} {s.completed:>7}/{args.cycles}")
         if s.progression:
+            minimum = (f"blocked by {s.cash_blocker.result} at tick {s.cash_blocker.tick}"
+                       if s.cash_blocker else str(s.minimum_cash))
+            print(f"  Minimum starting cash: {minimum}. Full route: "
+                  f"{'completed' if s.route_completed else 'incomplete'}")
             print(f"  Final blade attempt: {s.progression.blades} held, "
                   f"{s.cycles[-1].cash} coins before purchase")
     print((target / "index.html").resolve())

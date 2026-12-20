@@ -7,7 +7,7 @@ from html import escape
 from pathlib import Path
 
 from .economy.comparison import STRATEGIES, Cycle, Scenario, final_commands
-from .economy.engine import BATCH, BUY_COST, SALE_PRICE
+from .economy.engine import BATCH, BUY_COST, SALE_PRICE, Event
 
 
 def _assumptions(strategy: str) -> tuple[str, ...]:
@@ -25,15 +25,25 @@ def _assumptions(strategy: str) -> tuple[str, ...]:
     )
 
 
+def _reason(event: Event) -> str:
+    return f"t{event.tick} {event.kind} ({event.result})"
+
+
 def _reasons(row: Cycle) -> str:
-    return ", ".join(f"t{e.tick} {e.kind} ({e.result})" for e in row.rejections)
+    return ", ".join(_reason(e) for e in row.rejections)
 
 
 def metrics(scenario: Scenario, row: Cycle) -> dict:
     fields = asdict(row)
     del fields["events"]
-    if scenario.progression:
-        fields["phase"] = "progression" if row is scenario.progression else "salvage"
+    if scenario.progression is not None:
+        fields.update(
+            phase="progression" if row is scenario.progression else "salvage",
+            starting_cash=scenario.initial.agents["A"].cash,
+            minimum_cash=scenario.minimum_cash,
+            cash_blocker=_reason(scenario.cash_blocker) if scenario.cash_blocker else "",
+            route_completed=scenario.route_completed,
+        )
     return {
         "scenario": scenario.name, "strategy": scenario.strategy,
         "yield_qty": scenario.initial.yield_qty,
@@ -60,15 +70,23 @@ def _progression_finding(s: Scenario) -> str:
     purchase = next(e for e in row.events if e.kind == "buy")
     outcome = "succeeded" if purchase.result == "ok" else f"failed ({purchase.result})"
     delivered = row.blades - s.cycles[-1].blades
+    first = next((e for cycle in s.cycles for e in cycle.rejections), None)
+    failure = f" First rejection was {_reason(first)}." if first else ""
     return (f"{s.name} started the final purchase with {s.cycles[-1].cash} coins. "
             f"The {BUY_COST}-coin purchase {outcome}. "
-            f"New blades delivered: {delivered}. Cash left: {row.cash}.")
+            f"New blades delivered: {delivered}. Cash left: {row.cash}.{failure}")
 
 
 def finding(runs: tuple[Scenario, ...]) -> str:
     baseline, patch, treasury, shop = runs
     if shop.strategy == "mixed":
-        return " ".join(_progression_finding(s) for s in (patch, shop))
+        if patch.minimum_cash is not None and shop.minimum_cash is not None:
+            lead = ("To finish every salvage cycle and keep a new blade, "
+                    f"A needs {patch.minimum_cash} starting coins with the patch "
+                    f"and {shop.minimum_cash} with the shop fee. ")
+        else:
+            lead = "Extra starting cash alone cannot complete every scenario. "
+        return lead + " ".join(_progression_finding(s) for s in (patch, shop))
     if not all(s.cycles[0].completed for s in runs):
         return "The first attempt was blocked. Check the rejected actions before comparing returns."
 
@@ -105,6 +123,24 @@ def _salvage_finding(
         f"The shop ends with {shop.final.shop} coins versus {treasury.final.shop} "
         f"when the treasury collects the fee."
     )
+
+
+def _cash_table(runs: tuple[Scenario, ...]) -> str:
+    rows = []
+    for s in runs:
+        first = next((e for row in s.ledger for e in row.rejections), None)
+        minimum = str(s.minimum_cash) if s.minimum_cash is not None else "Blocked"
+        blocker = escape(_reason(s.cash_blocker)) if s.cash_blocker else "None"
+        outcome = "Complete" if s.route_completed else "Incomplete"
+        reason = escape(_reason(first)) if first else "None"
+        rows.append(f'<tr><th scope="row">{escape(s.name)}</th><td>{minimum}</td>'
+                    f'<td>{blocker}</td><td>{outcome}</td><td>{reason}</td></tr>')
+    return f"""<div class="scroll"><table><caption>Starting cash for the full route</caption>
+<thead><tr><th>Scenario</th><th>Minimum coins</th><th>Limit even with funds</th>
+<th>At {runs[0].initial.agents['A'].cash} coins</th><th>First rejection</th></tr></thead>
+<tbody>{''.join(rows)}</tbody></table></div>
+<p>A must complete every action and receive the final blade. The minimum uses the same
+stock and shop balance. A blocked route cannot be fixed by adding coins to A.</p>"""
 
 
 def _summary(s: Scenario, scale: int) -> str:
@@ -162,6 +198,7 @@ def render_html(runs: tuple[Scenario, ...]) -> str:
 <h1>{title}</h1>
 <p class="lead">{escape(finding(runs))}</p>
 <p>Seed {start.rng} &middot; {runs[0].final.tick} ticks &middot; Starting ore supply {stock}</p>
+{_cash_table(runs) if strategy == "mixed" else ""}
 <div class="scroll"><table><caption>Closing balances and net change</caption>
 <thead><tr><th>Scenario</th><th>Ore per blade</th><th>Fee</th>
 <th class="chart">A's cash change</th><th>Net</th><th>A</th><th>Shop</th><th>Treasury</th>
