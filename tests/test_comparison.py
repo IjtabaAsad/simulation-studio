@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from studio.economy import World, run
-from studio.economy.comparison import compare
+from studio.economy.comparison import compare, completion_counts
 from studio.report import export, finding, render_html
 
 
@@ -356,6 +356,54 @@ class ComparisonTests(unittest.TestCase):
             self.assertIn("Joint cycles", html)
             self.assertIn("B cycles", html)
             self.assertNotIn("B starts with nine coins and waits", html)
+
+    def test_shared_seed_range_and_outcomes(self):
+        def sweep(stock):
+            return compare(1, strategy="shared", stock=stock, seed_range=(40, 49))
+
+        runs = sweep(6)
+        self.assertEqual(runs, sweep(6))
+        self.assertEqual([s.initial.rng for s in runs], list(range(40, 50)) * 4)
+        counts = completion_counts(runs)
+        self.assertEqual(counts[0]["neither"], 10)
+        for row in counts[1:]:
+            self.assertEqual(row["a_only"] + row["b_only"], 10)
+            self.assertEqual(row["both"] + row["neither"], 0)
+        self.assertEqual(completion_counts(sweep(8))[-1]["both"], 10)
+        self.assertEqual(completion_counts(sweep(4))[-1]["neither"], 10)
+        self.assertEqual([s.initial.rng for s in compare(1, strategy="shared")][-2:], [42, 1000])
+
+    def test_seed_range_bounds_and_strategy(self):
+        for endpoints in ((-1, 5), (2, 1), (0, 2**32), (False, 1), (1, 1.5)):
+            with self.subTest(endpoints=endpoints), self.assertRaises(ValueError):
+                compare(strategy="shared", seed_range=endpoints)
+        with self.assertRaises(ValueError):
+            compare(strategy="competition", seed_range=(1, 2))
+        top = 2**32 - 1
+        self.assertEqual(len(compare(strategy="shared", seed_range=(top, top))), 4)
+
+    def test_shared_sweep_report_and_replays(self):
+        runs = compare(1, strategy="shared", stock=6, seed_range=(0, 9))
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "sweep"
+            export(runs, target)
+            with (target / "summary.csv").open(encoding="utf-8", newline="") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), 4)
+            self.assertEqual(rows[-1]["trials"], "10")
+            self.assertEqual(int(rows[-1]["a_only"]), sum(s.route_completed for s in runs[-10:]))
+            html = (target / "index.html").read_text(encoding="utf-8")
+            self.assertIn("Seeds 0 to 9", html)
+            self.assertIn("summary.csv", html)
+            self.assertNotIn("<details>", html)
+            bundle = json.loads((target / "replay.json").read_text(encoding="utf-8"))
+            self.assertEqual(bundle["format_version"], 3)
+            self.assertEqual(len(bundle["runs"]), 40)
+            for item in bundle["runs"]:
+                end, events = run(World.restore(item["initial"]),
+                                  bundle["commands_per_cycle"] + bundle["commands_after_cycles"])
+                self.assertEqual(end.checkpoint(), item["final"])
+                self.assertEqual([list(e) for e in events], item["events"])
 
     def test_invalid_arguments(self):
         for value in (True, 0, -1, 1.5):

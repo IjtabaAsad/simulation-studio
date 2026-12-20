@@ -67,6 +67,7 @@ class Scenario:
     progression: Cycle | None = None
     minimum_cash: int | None = None
     cash_blocker: Event | None = None
+    seed_range: tuple[int, int] | None = None
 
     @property
     def label(self) -> str:
@@ -156,7 +157,9 @@ def _mixed_minimum(
     return budget - lowest, None
 
 
-def _simulate(name: str, initial: World, count: int, strategy: str) -> Scenario:
+def _simulate(
+    name: str, initial: World, count: int, strategy: str, seed_range: tuple[int, int] | None
+) -> Scenario:
     current = initial
     rows = []
     for number, phase in enumerate(_phases(count, strategy), start=1):
@@ -177,12 +180,13 @@ def _simulate(name: str, initial: World, count: int, strategy: str) -> Scenario:
         progression = rows.pop()
         minimum, blocker = _mixed_minimum(initial, count, strategy)
         return Scenario(name, initial, current, tuple(rows), strategy, progression,
-                        minimum_cash=minimum, cash_blocker=blocker)
+                        minimum_cash=minimum, cash_blocker=blocker, seed_range=seed_range)
     return Scenario(name, initial, current, tuple(rows), strategy)
 
 
 def compare(
-    cycles: int = 3, *, stock: int | None = None, strategy: str = "salvage", starting_cash: int = 9
+    cycles: int = 3, *, stock: int | None = None, strategy: str = "salvage", starting_cash: int = 9,
+    seed_range: tuple[int, int] | None = None,
 ) -> tuple[Scenario, ...]:
     """Attempt the full strategy each cycle, including after any rejection."""
     if strategy not in STRATEGIES:
@@ -190,12 +194,34 @@ def compare(
     if type(cycles) is not int or cycles < 1:
         raise ValueError("cycles must be a positive integer")
     seeds = COMPETITION_SEEDS if strategy in TWO_PLAYER else (42,)
+    if seed_range is not None:
+        if strategy != "shared":
+            raise ValueError("A seed range requires the shared strategy")
+        first, last = seed_range
+        if type(first) is not int or type(last) is not int or not 0 <= first <= last < 2**32:
+            raise ValueError("Expected ordered seed endpoints from 0 to 4294967295")
+        seeds = range(first, last + 1)
     return tuple(
         _simulate(
             name, World(rng=seed, stock=stock, yield_qty=qty, fee=fee, fee_recipient=recipient,
                         agents={"A": Agent(cash=starting_cash), "B": Agent()}),
-            cycles, strategy,
+            cycles, strategy, seed_range,
         )
         for name, qty, fee, recipient in SCENARIOS
         for seed in seeds
     )
+
+
+def completion_counts(runs: tuple[Scenario, ...]) -> list[dict]:
+    """Count mutually exclusive full-route outcomes for each shared scenario."""
+    counts = {}
+    for s in runs:
+        row = counts.setdefault(s.name, dict(scenario=s.name, trials=0, a_only=0, b_only=0,
+                                             both=0, neither=0))
+        row["trials"] += 1
+        if s.route_completed:
+            outcome = "both" if s.b_route_completed else "a_only"
+        else:
+            outcome = "b_only" if s.b_route_completed else "neither"
+        row[outcome] += 1
+    return list(counts.values())

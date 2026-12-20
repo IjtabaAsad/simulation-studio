@@ -134,6 +134,19 @@ The CSV and JSON ledger record purchase order and results for every attempt.
 cycles and a newly delivered final blade for A and B respectively. `b_cash_change`
 tracks B's contribution to the currency balance. The minimum still varies only A's cash.
 
+### Compare a range of seeds
+
+Run `.\.venv\Scripts\python.exe compare.py --strategy shared --cycles 1 --stock 6 --seeds 0 999`.
+Both endpoints are included. Each scenario uses the same consecutive unsigned 32-bit seeds.
+Python callers can pass `seed_range=(0, 999)` to `compare` with `strategy="shared"`.
+Omitting the range keeps the original two seeds and detailed HTML.
+
+Range reports use compact HTML and add `summary.csv` with counts for A only, B only,
+both and neither. Each player's completion rate includes joint finishes. Per-cycle
+metrics and v3 replays retain every run. Memory and file size grow with seeds and cycles.
+Compare separate ranges before interpreting the split. Consecutive seeds can produce
+different completion rates even at identical prices and stock.
+
 ## Compatibility
 
 The comparison now returns four scenarios. The former Remedy row is named Treasury fee. Version 2 exports include a fee_recipient metric. World(fee=1) still pays the treasury. Use World(fee=1, fee_recipient="shop") to credit the shop on accepted salvage. Older checkpoints without feeRecipient restore with the treasury default.
