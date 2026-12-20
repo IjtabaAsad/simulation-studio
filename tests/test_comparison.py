@@ -214,6 +214,69 @@ class ComparisonTests(unittest.TestCase):
             self.assertTrue(all(s.initial.agents["A"].cash == 7 for s in runs))
             self.assertTrue(all(s.completed == 0 for s in runs))
 
+    def test_competition_isolates_the_last_purchase(self):
+        solo = compare(1, stock=4, strategy="mixed")
+        runs = compare(1, stock=4, strategy="competition")
+        self.assertEqual(len(runs), 8)
+        for control, first, second in zip(solo, runs[::2], runs[1::2], strict=True):
+            self.assertEqual(control.cycles, first.cycles)
+            self.assertEqual(control.cycles, second.cycles)
+            self.assertEqual([e.actor for e in first.purchases], ["A", "B"])
+            self.assertEqual([e.actor for e in second.purchases], ["B", "A"])
+            self.assertEqual(first.minimum_cash, control.minimum_cash)
+            self.assertIsNone(second.minimum_cash)
+            self.assertEqual((second.cash_blocker.actor, second.cash_blocker.result), ("A", "stock"))
+            self.assertFalse(second.route_completed)
+            self.assertEqual((second.delivered("A"), second.delivered("B")), (0, 1))
+        self.assertEqual(runs[0].purchases[0].result, "cash")
+        self.assertEqual(runs[0].delivered("B"), 1)
+        for first in runs[2::2]:
+            self.assertTrue(first.route_completed)
+            self.assertFalse(first.progression.completed)
+            self.assertEqual((first.delivered("A"), first.delivered("B")), (1, 0))
+        for s in runs:
+            self.assertEqual(s.final.money(), s.initial.money())
+            self.assertEqual((s.final.tick, s.final.stock), (7, 0))
+
+    def test_competition_supply_and_leftover_blade(self):
+        for stock, expected in ((2, (0, 0)), (3, (0, 0)), (6, (1, 1)), (None, (1, 1))):
+            for shop in compare(1, stock=stock, strategy="competition")[-2:]:
+                self.assertEqual((shop.delivered("A"), shop.delivered("B")), expected)
+                self.assertEqual(shop.route_completed, bool(expected[0]))
+        for shop in compare(1, stock=4, strategy="competition", starting_cash=8)[-2:]:
+            self.assertEqual(shop.final.agents["A"].blade, 1)
+            self.assertEqual((shop.delivered("A"), shop.delivered("B")), (0, 1))
+            self.assertFalse(shop.route_completed)
+
+    def test_competition_replay_and_actor_metrics(self):
+        runs = compare(3, stock=8, strategy="competition")
+        self.assertEqual(runs, compare(3, stock=8, strategy="competition"))
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "competition"
+            export(runs, target)
+            bundle = json.loads((target / "replay.json").read_text(encoding="utf-8"))
+            self.assertEqual(bundle["format_version"], 3)
+            self.assertEqual(bundle["commands_after_cycles"],
+                             [{"A": "buy", "B": "buy"}, {"A": "craft", "B": "craft"}, {}])
+            commands = bundle["commands_per_cycle"] * bundle["attempts"] + bundle["commands_after_cycles"]
+            for item, s in zip(bundle["runs"], runs, strict=True):
+                end, events = run(World.restore(item["initial"]), commands)
+                self.assertEqual(item["name"], s.label)
+                self.assertEqual(end.checkpoint(), item["final"])
+                self.assertEqual([list(e) for e in events], item["events"])
+            with (target / "metrics.csv").open(encoding="utf-8", newline="") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), 32)
+            self.assertEqual(rows[-2]["b_cash"], "9")
+            self.assertEqual(rows[-1]["b_cash"], "1")
+            self.assertEqual(rows[-1]["buy_order"], "B A")
+            self.assertEqual(rows[-1]["b_delivered"], "1")
+            self.assertIn("t13 A buy (stock)", rows[-1]["rejections"])
+            html = (target / "index.html").read_text(encoding="utf-8")
+            self.assertIn("B buy (stock)", html)
+            self.assertNotIn("Only A trades", html)
+            self.assertIn("1 of 2 purchase orders", html)
+
     def test_invalid_arguments(self):
         for value in (True, 0, -1, 1.5):
             with self.subTest(cycles=value), self.assertRaises(ValueError):

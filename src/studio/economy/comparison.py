@@ -9,7 +9,12 @@ from .engine import BUY_COST, Event, run, step
 from .state import Agent, World
 
 OPERATIONS = ("buy", "craft", "salvage", "sell")
-STRATEGIES = {"salvage": OPERATIONS, "trade": ("buy", "sell"), "mixed": OPERATIONS}
+STRATEGIES = {
+    "salvage": OPERATIONS, "trade": ("buy", "sell"),
+    "mixed": OPERATIONS, "competition": OPERATIONS,
+}
+# The first contested tick gives A priority with 42 and B priority with 1000.
+COMPETITION_SEEDS = (42, 1000)
 SCENARIOS = (
     ("Baseline", 2, 0, "treasury"),
     ("Patch", 3, 0, "treasury"),
@@ -53,12 +58,31 @@ class Scenario:
     minimum_cash: int | None = None
     cash_blocker: Event | None = None
 
+    @property
+    def label(self) -> str:
+        return f"{self.name} ({self.initial.rng})" if self.strategy == "competition" else self.name
+
+    @property
+    def purchases(self) -> tuple[Event, ...]:
+        """Final purchase attempts in actual settlement order."""
+        if self.progression is None:
+            return ()
+        return tuple(e for e in self.progression.events if e.kind == "buy")
+
+    def delivered(self, actor: str) -> int:
+        """Count new blades delivered during the final phase only."""
+        if self.progression is None:
+            return 0
+        return sum(e.actor == actor and e.kind == "complete" and e.result == "blade+1"
+                   for e in self.progression.events)
+
     @cached_property
     def route_completed(self) -> bool:
         if self.progression is None:
             return self.completed == len(self.cycles)
-        return (self.completed == len(self.cycles) and self.progression.completed
-                and self.progression.blades > self.cycles[-1].blades)
+        return (self.completed == len(self.cycles)
+                and not any(e.actor == "A" for e in self.progression.rejections)
+                and self.delivered("A") == 1)
 
     @property
     def ledger(self) -> tuple[Cycle, ...]:
@@ -75,7 +99,10 @@ class Scenario:
 
 def final_commands(strategy: str) -> list[dict[str, str]]:
     """Wait one tick for the retained blade to be delivered."""
-    return [{"A": "buy"}, {"A": "craft"}, {}] if strategy == "mixed" else []
+    if strategy not in ("mixed", "competition"):
+        return []
+    actors = ("A", "B") if strategy == "competition" else ("A",)
+    return [dict.fromkeys(actors, "buy"), dict.fromkeys(actors, "craft"), {}]
 
 
 def _phases(count: int, strategy: str) -> Iterator[list[dict[str, str]]]:
@@ -86,18 +113,20 @@ def _phases(count: int, strategy: str) -> Iterator[list[dict[str, str]]]:
         yield finish
 
 
-def _mixed_minimum(initial: World, count: int) -> tuple[int | None, Event | None]:
-    """Measure peak spending on a fully funded route, stopping at any rejection."""
+def _mixed_minimum(
+    initial: World, count: int, strategy: str
+) -> tuple[int | None, Event | None]:
+    """Measure A's peak spending on a funded route, stopping at A's first rejection."""
     # Cover every charge even without sales. Until a rejection, changing only
     # A's opening cash shifts every A balance equally and leaves all prices fixed.
     budget = count * (BUY_COST + initial.fee) + BUY_COST
     funded = replace(initial.agents["A"], cash=budget)
     current = replace(initial, agents={**initial.agents, "A": funded})
     lowest = budget
-    for commands in chain.from_iterable(_phases(count, "mixed")):
+    for commands in chain.from_iterable(_phases(count, strategy)):
         current, events = step(current, commands)
         for event in events:
-            if event.kind != "complete" and event.result != "ok":
+            if event.actor == "A" and event.kind != "complete" and event.result != "ok":
                 return None, event
         lowest = min(lowest, current.agents["A"].cash)
     return budget - lowest, None
@@ -117,9 +146,9 @@ def _simulate(name: str, initial: World, count: int, strategy: str) -> Scenario:
             treasury=current.treasury, treasury_change=current.treasury - previous.treasury,
             stock=current.stock, ore=agent.ore, blades=agent.blade, events=tuple(events),
         ))
-    if strategy == "mixed":
+    if strategy in ("mixed", "competition"):
         progression = rows.pop()
-        minimum, blocker = _mixed_minimum(initial, count)
+        minimum, blocker = _mixed_minimum(initial, count, strategy)
         return Scenario(name, initial, current, tuple(rows), strategy, progression,
                         minimum_cash=minimum, cash_blocker=blocker)
     return Scenario(name, initial, current, tuple(rows), strategy)
@@ -133,11 +162,13 @@ def compare(
         raise ValueError("Unknown trading strategy")
     if type(cycles) is not int or cycles < 1:
         raise ValueError("cycles must be a positive integer")
+    seeds = COMPETITION_SEEDS if strategy == "competition" else (42,)
     return tuple(
         _simulate(
-            name, World(stock=stock, yield_qty=qty, fee=fee, fee_recipient=recipient,
+            name, World(rng=seed, stock=stock, yield_qty=qty, fee=fee, fee_recipient=recipient,
                         agents={"A": Agent(cash=starting_cash), "B": Agent()}),
             cycles, strategy,
         )
         for name, qty, fee, recipient in SCENARIOS
+        for seed in seeds
     )

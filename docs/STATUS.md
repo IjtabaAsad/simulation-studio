@@ -1,10 +1,10 @@
 # Current handoff
-Branch: feat/starting-cash based on local feat/mixed-progression (8b42f7c), which depends on feat/normal-trading and feat/shop-salvage-fee.
-GitHub: Last check showed main at 4429dbb and shop branch at a951082, no PR refs. Later branches local only. CI unverified.
-Milestone: A configurable opening balance and exact minimum cash for the full mixed route.
-Run: `.\.venv\Scripts\python.exe compare.py --strategy mixed --cycles 1 --starting-cash 8`.
-Result: With unlimited ore, one cycle and a new blade require 10 coins at baseline, 8 with the patch and 9 with either fee. At 8 the first salvage fee is unaffordable.
-Limits: Fixed commands and prices. Every action must succeed. More player cash cannot fix stock shortages or the shop liquidity limit at sale 101.
-Compatibility: Mixed v3 adds optional ledger metrics for opening cash, minimum, blocker and full completion. Replay commands are unchanged.
-Tests: 16 focused and 44 full tests passed. Import smoke, diff checks, v1-v3 replays and 1,344 direct simulation comparisons passed.
-Next: Measure how a competing buyer affects blade access when ore is scarce.
+Branch: feat/ore-competition based on local feat/starting-cash (db2ef97).
+GitHub: Last check showed main at 4429dbb and feat/shop-salvage-fee at a951082. No PR refs seen. Subsequent dependent branches local only. CI unverified.
+Milestone: B joins the final blade purchase after A runs the mixed route. Two seeds test both settlement orders in each scenario.
+Run: `.\.venv\Scripts\python.exe compare.py --strategy competition --cycles 1 --stock 4`.
+Result: With nine coins each and four ore, the shop fee gives the blade to the first buyer. Baseline A has seven coins so B wins both orders. With six ore both get blades under the shop fee.
+Limits: Fixed orders demonstrate sensitivity to priority. They do not estimate odds. B waits until the final purchase.
+Compatibility: Competition uses v3 with eight runs, two-actor final commands and actor-specific metrics. No engine changes.
+Tests: 19 focused and 47 full tests passed. Import smoke, diff checks, five v1-v3 replay bundles and 1,792 balance checks passed.
+Next: Compare blade access when both players participate from the first salvage cycle.

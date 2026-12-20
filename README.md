@@ -95,6 +95,26 @@ and null in JSON. Only the selected starting balance contributes to replay event
 
 Python callers can use `studio.economy.comparison.compare(cycles=3, stock=None, strategy="mixed", starting_cash=8)`. To reproduce an exported run, decode the JSON and call `run(World.restore(item["initial"]), bundle["commands_per_cycle"] * bundle["attempts"] + bundle.get("commands_after_cycles", []))` for each item in `bundle["runs"]`.
 
+### Competing for the last ore
+
+Run `.\.venv\Scripts\python.exe compare.py --strategy competition --cycles 1 --stock 4`.
+A runs the same salvage cycles as in `mixed`. B waits with nine coins. Both then
+request a purchase on the same tick, attempt to craft on the next tick and wait for
+delivery. Only A's starting balance changes with `--starting-cash`.
+
+Each scenario runs twice. Seed 42 resolves A's purchase first and seed 1000 resolves
+B's first. These two cases cover both orders without estimating player odds. With
+four ore and one successful salvage cycle, only one batch remains. Under the shop
+fee at default balances the first buyer gets the blade. At baseline A has only seven
+coins, so B gets the blade in either order. With six ore both can buy under the shop fee.
+
+Competition uses replay v3 with eight runs. Each initial checkpoint supplies its seed.
+The final command maps contain both actors. CSV and JSON ledger rows add `seed`,
+`b_cash`, `b_ore`, `b_blades`, `buy_order`, `a_buy`, `b_buy`, `a_delivered` and
+`b_delivered`. Purchase results and new blade counts describe only the final phase.
+`completed` covers all commands in a row. `route_completed`, `minimum_cash` and
+`cash_blocker` describe A alone under that order.
+
 ## Compatibility
 
 The comparison now returns four scenarios. The former Remedy row is named Treasury fee. Version 2 exports include a fee_recipient metric. World(fee=1) still pays the treasury. Use World(fee=1, fee_recipient="shop") to credit the shop on accepted salvage. Older checkpoints without feeRecipient restore with the treasury default.
