@@ -6,15 +6,20 @@ from dataclasses import asdict
 from html import escape
 from pathlib import Path
 
-from .economy.comparison import OPERATIONS, Cycle, Scenario
+from .economy.comparison import STRATEGIES, Cycle, Scenario
 from .economy.engine import BATCH, BUY_COST, SALE_PRICE
 
-ASSUMPTIONS = (
-    "Only A trades. B keeps nine coins. Each attempt uses four ticks, even after a rejection.",
-    "A buys two ore, crafts a blade, salvages it and sells all available ore.",
-    "Cash changes exclude unsold items. The shop has a finite wallet and no external funding.",
-    "This is one scripted model run per scenario. Player adoption and normal progression are untested.",
-)
+
+def _assumptions(strategy: str) -> tuple[str, ...]:
+    return (
+        f"Only A trades. B keeps nine coins. Each attempt uses {len(STRATEGIES[strategy])} "
+        "ticks, even after a rejection.",
+        "A buys two ore and sells them directly without crafting or salvaging."
+        if strategy == "trade" else
+        "A buys two ore, crafts a blade, salvages it and sells all available ore.",
+        "Cash changes exclude unsold items. The shop has a finite wallet and no external funding.",
+        "One scripted route cannot establish broader progression costs or player adoption.",
+    )
 
 
 def _reasons(row: Cycle) -> str:
@@ -25,7 +30,8 @@ def metrics(scenario: Scenario, row: Cycle) -> dict:
     fields = asdict(row)
     del fields["events"]
     return {
-        "scenario": scenario.name, "yield_qty": scenario.initial.yield_qty,
+        "scenario": scenario.name, "strategy": scenario.strategy,
+        "yield_qty": scenario.initial.yield_qty,
         "fee": scenario.initial.fee,
         "fee_recipient": scenario.initial.fee_recipient if scenario.initial.fee else None,
         **fields, "completed": row.completed,
@@ -49,7 +55,30 @@ def finding(runs: tuple[Scenario, ...]) -> str:
         return "The first attempt was blocked. Check the rejected actions before comparing returns."
 
     attempts = len(shop.cycles)
-    message = (
+    if shop.strategy == "trade":
+        message = (
+            f"A pays {BUY_COST} coins and resells the ore for {BATCH * SALE_PRICE}. "
+            f"Across {attempts} attempts the shop fee changes A's net by "
+            f"{shop.net - patch.net:+d} coins compared with the no-fee patch. "
+            f"A completes {shop.completed} with the shop fee and {patch.completed} without it."
+        )
+        checks = (patch, shop)
+    else:
+        message = _salvage_finding(baseline, patch, treasury, shop, attempts)
+        checks = (treasury, shop)
+    for scenario in checks:
+        rejected = next((row for row in scenario.cycles if row.rejections), None)
+        if rejected:
+            event = rejected.rejections[0]
+            message += (f" {scenario.name} first failed on cycle {rejected.number} "
+                        f"at {event.kind} ({event.result}).")
+    return message
+
+
+def _salvage_finding(
+    baseline: Scenario, patch: Scenario, treasury: Scenario, shop: Scenario, attempts: int
+) -> str:
+    return (
         f"On the first cycle A's cash change goes from {baseline.cycles[0].cash_change:+d} "
         f"coins at baseline to {patch.cycles[0].cash_change:+d} with the patch. "
         f"The treasury fee brings it to {treasury.cycles[0].cash_change} "
@@ -58,13 +87,6 @@ def finding(runs: tuple[Scenario, ...]) -> str:
         f"The shop ends with {shop.final.shop} coins versus {treasury.final.shop} "
         f"when the treasury collects the fee."
     )
-    for scenario in (treasury, shop):
-        rejected = next((row for row in scenario.cycles if row.rejections), None)
-        if rejected:
-            event = rejected.rejections[0]
-            message += (f" {scenario.name} first failed on cycle {rejected.number} "
-                        f"at {event.kind} ({event.result}).")
-    return message
 
 
 def _summary(s: Scenario, scale: int) -> str:
@@ -92,27 +114,29 @@ def _detail(s: Scenario, row: Cycle) -> str:
 
 def render_html(runs: tuple[Scenario, ...]) -> str:
     start = runs[0].initial
+    strategy = runs[0].strategy
+    title = "Direct ore trading" if strategy == "trade" else "Salvage returns"
     stock = "unlimited" if start.stock is None else str(start.stock)
     scale = max(1, *(abs(s.net) for s in runs))
     summary = "".join(_summary(s, scale) for s in runs)
     cycles = []
     for group in zip(*(s.cycles for s in runs), strict=True):
         row = group[0]
-        start_tick = row.tick - len(OPERATIONS) + 1
+        start_tick = row.tick - len(STRATEGIES[strategy]) + 1
         rows = "".join(_detail(s, item) for s, item in zip(runs, group))
         cycles.append(f"""<div class="scroll"><table>
         <caption>Cycle {row.number} &nbsp; <small>Ticks {start_tick}&ndash;{row.tick}</small></caption>
         <thead><tr><th>Scenario</th><th>A</th><th>Shop</th><th>Treasury</th>
         <th class="result">Outcome and trace</th></tr></thead><tbody>{rows}</tbody></table></div>""")
-    notes = "".join(f"<li>{escape(note)}</li>" for note in ASSUMPTIONS)
+    notes = "".join(f"<li>{escape(note)}</li>" for note in _assumptions(strategy))
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Salvage returns | Simulation Studio</title><style>{_STYLE}</style></head>
+<title>{title} | Simulation Studio</title><style>{_STYLE}</style></head>
 <body><main>
 <header><b>Simulation Studio / Economy Lab</b>
 <nav><a href="metrics.csv" download>Metrics CSV</a> <a href="replay.json" download>Replay JSON</a></nav></header>
-<h1>Salvage returns</h1>
+<h1>{title}</h1>
 <p class="lead">{escape(finding(runs))}</p>
 <p>Seed {start.rng} &middot; {runs[0].final.tick} ticks &middot; Starting ore supply {stock}</p>
 <div class="scroll"><table><caption>Closing balances and net change</caption>
@@ -163,10 +187,14 @@ ol{padding-left:24px;font:14px/1.7 Consolas,monospace}
 
 def export(runs: tuple[Scenario, ...], directory: Path) -> None:
     """Create a new directory so a prior comparison is never overwritten."""
+    strategy = runs[0].strategy
+    if any(s.strategy != strategy for s in runs):
+        raise ValueError("Replay requires one strategy across all scenarios")
     bundle = {
-        "format_version": 2, "model": "ore-cycle-v2", "assumptions": ASSUMPTIONS,
+        "format_version": 2, "model": "ore-cycle-v2", "assumptions": _assumptions(strategy),
+        "strategy": strategy,
         "batch": BATCH, "buy_cost": BUY_COST, "sale_price": SALE_PRICE,
-        "commands_per_cycle": [{"A": op} for op in OPERATIONS],
+        "commands_per_cycle": [{"A": op} for op in STRATEGIES[strategy]],
         "attempts": len(runs[0].cycles), "runs": [_record(s) for s in runs],
     }
     directory.mkdir(parents=True, exist_ok=False)

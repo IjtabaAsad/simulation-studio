@@ -54,6 +54,17 @@ To limit the initial stock or change the horizon, use the optional arguments bel
 .\.venv\Scripts\python.exe compare.py --stock 2 --cycles 2 --out reports/limited
 ```
 
+### Direct ore trading
+
+Run `.\.venv\Scripts\python.exe compare.py --strategy trade` or call `compare(strategy="trade")`.
+Each attempt takes two ticks (buy, sell). Compare the patch and shop fee within this route
+to isolate the salvage fee. Both spend eight coins and recover six. A has seven left,
+so the second purchase fails even with unlimited stock. The fee adds no cost here.
+This checks direct resale only. The default salvage route takes four ticks per attempt.
+
+Version 2 adds an optional `strategy` field in JSON and a matching CSV column.
+Older reports use `salvage`. Replay continues to use the recorded commands.
+
 Python callers can use `studio.economy.comparison.compare(cycles=3, stock=None)`. To reproduce an exported run, decode the JSON and call `run(World.restore(item["initial"]), bundle["commands_per_cycle"] * bundle["attempts"])` for each item in `bundle["runs"]`.
 
 ## Compatibility

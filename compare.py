@@ -6,18 +6,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from studio.economy.comparison import compare
+from studio.economy.comparison import STRATEGIES, compare
 from studio.report import export, finding
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--strategy", choices=STRATEGIES, default="salvage",
+                        help="salvage loop (default) or direct ore trade")
     parser.add_argument("--cycles", type=int, default=3, help="attempts per scenario (default 3)")
     parser.add_argument("--stock", type=int, help="initial ore supply (default unlimited)")
     parser.add_argument("--out", type=Path, help="new report directory")
     args = parser.parse_args()
     try:
-        runs = compare(args.cycles, stock=args.stock)
+        runs = compare(args.cycles, stock=args.stock, strategy=args.strategy)
         target = args.out or Path("reports/comparison")
         if args.out is None:
             number = 1

@@ -6,6 +6,7 @@ from .engine import Event, run
 from .state import World
 
 OPERATIONS = ("buy", "craft", "salvage", "sell")
+STRATEGIES = {"salvage": OPERATIONS, "trade": ("buy", "sell")}
 SCENARIOS = (
     ("Baseline", 2, 0, "treasury"),
     ("Patch", 3, 0, "treasury"),
@@ -44,6 +45,7 @@ class Scenario:
     initial: World
     final: World
     cycles: tuple[Cycle, ...]
+    strategy: str = "salvage"
 
     @property
     def net(self) -> int:
@@ -54,12 +56,12 @@ class Scenario:
         return sum(row.completed for row in self.cycles)
 
 
-def _simulate(name: str, initial: World, count: int) -> Scenario:
+def _simulate(name: str, initial: World, count: int, strategy: str) -> Scenario:
     current = initial
     rows = []
     for number in range(1, count + 1):
         previous = current
-        current, events = run(previous, ({"A": op} for op in OPERATIONS))
+        current, events = run(previous, ({"A": op} for op in STRATEGIES[strategy]))
         agent = current.agents["A"]
         rows.append(Cycle(
             number=number, tick=current.tick,
@@ -68,16 +70,21 @@ def _simulate(name: str, initial: World, count: int) -> Scenario:
             treasury=current.treasury, treasury_change=current.treasury - previous.treasury,
             stock=current.stock, ore=agent.ore, blades=agent.blade, events=tuple(events),
         ))
-    return Scenario(name, initial, current, tuple(rows))
+    return Scenario(name, initial, current, tuple(rows), strategy)
 
 
-def compare(cycles: int = 3, *, stock: int | None = None) -> tuple[Scenario, ...]:
-    """Keep attempting four actions per cycle, including after any rejection."""
+def compare(
+    cycles: int = 3, *, stock: int | None = None, strategy: str = "salvage"
+) -> tuple[Scenario, ...]:
+    """Attempt the full strategy each cycle, including after any rejection."""
+    if strategy not in STRATEGIES:
+        raise ValueError("Unknown trading strategy")
     if type(cycles) is not int or cycles < 1:
         raise ValueError("cycles must be a positive integer")
     return tuple(
         _simulate(
-            name, World(stock=stock, yield_qty=qty, fee=fee, fee_recipient=recipient), cycles
+            name, World(stock=stock, yield_qty=qty, fee=fee, fee_recipient=recipient),
+            cycles, strategy,
         )
         for name, qty, fee, recipient in SCENARIOS
     )

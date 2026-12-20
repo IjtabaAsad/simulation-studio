@@ -62,6 +62,41 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(shop.final.shop, 100)
         self.assertIn("Shop fee first failed on cycle 2", finding(runs))
 
+    def test_direct_trade_cost_and_rejections(self):
+        runs = compare(strategy="trade")
+        for scenario in runs:
+            self.assertEqual((scenario.net, scenario.completed, scenario.final.tick), (-2, 1, 6))
+            self.assertEqual((scenario.final.shop, scenario.final.treasury), (102, 0))
+            self.assertEqual(scenario.cycles, runs[0].cycles)
+            self.assertEqual(scenario.cycles[1].rejections[0].result, "cash")
+        self.assertIn("net by +0 coins", finding(runs))
+        limited = compare(2, strategy="trade", stock=2)
+        self.assertIn("Shop fee first failed on cycle 2 at buy (stock)", finding(limited))
+        self.assertIn("blocked", finding(compare(strategy="trade", stock=0)))
+        with self.assertRaises(ValueError):
+            compare(strategy="unknown")
+
+    def test_direct_trade_exports(self):
+        runs = compare(strategy="trade")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "trade"
+            with self.assertRaises(ValueError):
+                export((*runs[:3], compare()[-1]), target)
+            export(runs, target)
+            bundle = json.loads((target / "replay.json").read_text(encoding="utf-8"))
+            self.assertEqual(bundle["strategy"], "trade")
+            self.assertEqual(bundle["commands_per_cycle"], [{"A": "buy"}, {"A": "sell"}])
+            for item in bundle["runs"]:
+                end, events = run(World.restore(item["initial"]),
+                                  bundle["commands_per_cycle"] * bundle["attempts"])
+                self.assertEqual(end.checkpoint(), item["final"])
+                self.assertEqual([list(e) for e in events], item["events"])
+            with (target / "metrics.csv").open(encoding="utf-8", newline="") as f:
+                self.assertEqual({row["strategy"] for row in csv.DictReader(f)}, {"trade"})
+            html = (target / "index.html").read_text(encoding="utf-8")
+            self.assertIn("Direct ore trading", html)
+            self.assertIn("Ticks 3&ndash;4", html)
+
     def test_invalid_arguments(self):
         for value in (True, 0, -1, 1.5):
             with self.subTest(cycles=value), self.assertRaises(ValueError):
