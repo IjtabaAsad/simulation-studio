@@ -2,15 +2,23 @@
 
 import csv
 import json
-from dataclasses import asdict
 from html import escape
 from pathlib import Path
 
-from .economy.comparison import STRATEGIES, Cycle, Scenario, final_commands
+from .economy.comparison import (
+    STRATEGIES, TWO_PLAYER, Cycle, Scenario, cycle_commands, final_commands,
+)
 from .economy.engine import BATCH, BUY_COST, SALE_PRICE, Event
 
 
 def _assumptions(strategy: str) -> tuple[str, ...]:
+    if strategy == "shared":
+        return (
+            "Both players attempt buy, craft, salvage and sell on every cycle, then buy and craft once more.",
+            "Each contested tick draws a new priority. The two seeds illustrate possible sequences.",
+            "A route requires every action by that player to succeed and a new final blade to arrive.",
+            "The minimum changes only A's opening coins. B starts with nine coins.",
+        )
     if strategy == "competition":
         return (
             "A runs the salvage cycles alone. B starts with nine coins and waits.",
@@ -43,8 +51,13 @@ def _reasons(row: Cycle, *, actors: bool = False) -> str:
 
 
 def metrics(scenario: Scenario, row: Cycle) -> dict:
-    fields = asdict(row)
-    del fields["events"]
+    fields = {
+        "number": row.number, "tick": row.tick,
+        "cash": row.cash, "cash_change": row.cash_change,
+        "shop": row.shop, "shop_change": row.shop_change,
+        "treasury": row.treasury, "treasury_change": row.treasury_change,
+        "stock": row.stock, "ore": row.ore, "blades": row.blades,
+    }
     if scenario.progression is not None:
         fields.update(
             phase="progression" if row is scenario.progression else "salvage",
@@ -53,12 +66,18 @@ def metrics(scenario: Scenario, row: Cycle) -> dict:
             cash_blocker=_reason(scenario.cash_blocker) if scenario.cash_blocker else "",
             route_completed=scenario.route_completed,
         )
-    if scenario.strategy == "competition":
-        final = row is scenario.progression
-        b = (scenario.final if final else scenario.initial).agents["B"]
-        buys = {e.actor: e.result for e in scenario.purchases} if final else {}
+    if scenario.strategy == "shared":
         fields.update(
-            seed=scenario.initial.rng, b_cash=b.cash, b_ore=b.ore, b_blades=b.blade,
+            a_completed=row.completed_by("A"), b_completed=row.completed_by("B"),
+            b_cash_change=row.b_cash_change, b_route_completed=scenario.b_route_completed,
+        )
+    if scenario.strategy in TWO_PLAYER:
+        final = row is scenario.progression
+        buys = {}
+        if final or scenario.strategy == "shared":
+            buys = {e.actor: e.result for e in row.events if e.kind == "buy"}
+        fields.update(
+            seed=scenario.initial.rng, b_cash=row.b_cash, b_ore=row.b_ore, b_blades=row.b_blades,
             buy_order=" ".join(buys), a_buy=buys.get("A", ""), b_buy=buys.get("B", ""),
             a_delivered=scenario.delivered("A") if final else 0,
             b_delivered=scenario.delivered("B") if final else 0,
@@ -69,7 +88,7 @@ def metrics(scenario: Scenario, row: Cycle) -> dict:
         "fee": scenario.initial.fee,
         "fee_recipient": scenario.initial.fee_recipient if scenario.initial.fee else None,
         **fields, "completed": row.completed,
-        "rejections": _reasons(row, actors=scenario.strategy == "competition"),
+        "rejections": _reasons(row, actors=scenario.strategy in TWO_PLAYER),
     }
 
 
@@ -97,6 +116,13 @@ def _progression_finding(s: Scenario) -> str:
 
 
 def finding(runs: tuple[Scenario, ...]) -> str:
+    if runs[0].strategy == "shared":
+        shops = [s for s in runs if s.name == "Shop fee"]
+        both = sum(s.route_completed and s.b_route_completed for s in shops)
+        return (f"With the shop fee, both players finished the full route in {both} of "
+                f"{len(shops)} runs. A finished in {sum(s.route_completed for s in shops)} "
+                f"and B in {sum(s.b_route_completed for s in shops)}. "
+                "Priority can change between purchases.")
     if runs[0].strategy == "competition":
         shop_runs = [s for s in runs if s.name == "Shop fee"]
         a = sum(s.delivered("A") for s in shop_runs)
@@ -169,6 +195,23 @@ def _cash_table(runs: tuple[Scenario, ...]) -> str:
 stock and shop balance. A blocked route cannot be fixed by adding coins to A.</p>"""
 
 
+def _shared_table(runs: tuple[Scenario, ...]) -> str:
+    rows = []
+    for s in runs:
+        order = " &rarr; ".join(escape(e.actor) for e in s.purchases)
+        rows.append(f"""<tr><th scope="row">{escape(s.label)}</th>
+<td>{s.cycles_completed_by("A")}</td><td>{s.cycles_completed_by("B")}</td><td>{order}</td>
+<td>{s.delivered("A")}</td><td>{s.delivered("B")}</td>
+<td>{"Yes" if s.route_completed else "No"}</td><td>{"Yes" if s.b_route_completed else "No"}</td>
+<td>{s.minimum_cash if s.minimum_cash is not None else "Blocked"}</td></tr>""")
+    return f"""<div class="scroll"><table><caption>Progression over {len(runs[0].cycles)} salvage attempts per player</caption>
+<thead><tr><th>Scenario (seed)</th><th>A cycles</th><th>B cycles</th><th>Final order</th>
+<th>A new</th><th>B new</th><th>A finished</th><th>B finished</th><th>A min coins</th>
+</tr></thead><tbody>{''.join(rows)}</tbody></table></div>
+<p>New blades count only the final delivery. Finishing also requires every earlier action
+by that player to succeed. Blocked means extra cash alone cannot get A through this route.</p>"""
+
+
 def _competition_table(runs: tuple[Scenario, ...]) -> str:
     rows = []
     for s in runs:
@@ -193,7 +236,7 @@ def _summary(s: Scenario, scale: int) -> str:
     width = 50 * abs(s.net) / scale
     direction = "loss" if s.net < 0 else "gain"
     total = len(s.cycles)
-    b_cash = f"<td>{s.final.agents['B'].cash}</td>" if s.strategy == "competition" else ""
+    b_cash = f"<td>{s.final.agents['B'].cash}</td>" if s.strategy in TWO_PLAYER else ""
     return f"""<tr><th scope="row">{escape(s.label)}</th>
     <td>{s.initial.yield_qty}</td><td>{s.initial.fee}</td>
     <td class="chart"><div class="axis"><i class="{direction}" style="width:{width:.3f}%"></i></div></td>
@@ -202,7 +245,8 @@ def _summary(s: Scenario, scale: int) -> str:
 
 
 def _detail(s: Scenario, row: Cycle) -> str:
-    competition = s.strategy == "competition"
+    competition = s.strategy in TWO_PLAYER
+    b_cash = f"<td>{row.b_cash} ({row.b_cash_change:+d})</td>" if competition else ""
     trace = "".join(
         f"<li>Tick {e.tick} &middot; {escape(e.actor) + ' ' if competition else ''}"
         f"{escape(e.kind)} &rarr; {escape(e.result)}</li>"
@@ -214,7 +258,7 @@ def _detail(s: Scenario, row: Cycle) -> str:
     elif row is s.progression:
         status += f" &middot; Blades held: {row.blades}"
     return f"""<tr><th scope="row">{escape(s.label)}</th>
-    <td>{row.cash} ({row.cash_change:+d})</td><td>{row.shop} ({row.shop_change:+d})</td>
+    <td>{row.cash} ({row.cash_change:+d})</td>{b_cash}<td>{row.shop} ({row.shop_change:+d})</td>
     <td>{row.treasury} ({row.treasury_change:+d})</td>
     <td class="result"><details><summary>{status}</summary><ol>{trace}</ol></details></td></tr>"""
 
@@ -224,9 +268,11 @@ def render_html(runs: tuple[Scenario, ...]) -> str:
     strategy = runs[0].strategy
     title = {"trade": "Direct ore trading", "salvage": "Salvage returns",
              "mixed": "Blade affordability after salvage",
-             "competition": "Two buyers competing for ore"}[strategy]
+             "competition": "Two buyers competing for ore",
+             "shared": "Two players sharing the shop"}[strategy]
     seeds = ", ".join(dict.fromkeys(str(s.initial.rng) for s in runs))
-    seed_label = "Seeds" if strategy == "competition" else "Seed"
+    seed_label = "Seeds" if strategy in TWO_PLAYER else "Seed"
+    b_header = "<th>B</th>" if strategy in TWO_PLAYER else ""
     stock = "unlimited" if start.stock is None else str(start.stock)
     scale = max(1, *(abs(s.net) for s in runs))
     summary = "".join(_summary(s, scale) for s in runs)
@@ -238,7 +284,7 @@ def render_html(runs: tuple[Scenario, ...]) -> str:
         rows = "".join(_detail(s, item) for s, item in zip(runs, group))
         cycles.append(f"""<div class="scroll"><table>
         <caption>{label} &nbsp; <small>Ticks {start_tick}&ndash;{row.tick}</small></caption>
-        <thead><tr><th>Scenario</th><th>A</th><th>Shop</th><th>Treasury</th>
+        <thead><tr><th>Scenario</th><th>A</th>{b_header}<th>Shop</th><th>Treasury</th>
         <th class="result">Outcome and trace</th></tr></thead><tbody>{rows}</tbody></table></div>""")
         start_tick = row.tick + 1
     notes = "".join(f"<li>{escape(note)}</li>" for note in _assumptions(strategy))
@@ -254,10 +300,11 @@ def render_html(runs: tuple[Scenario, ...]) -> str:
 <p>{seed_label} {seeds} &middot; {runs[0].final.tick} ticks &middot; Starting ore supply {stock}</p>
 {_cash_table(runs) if strategy == "mixed" else ""}
 {_competition_table(runs) if strategy == "competition" else ""}
+{_shared_table(runs) if strategy == "shared" else ""}
 <div class="scroll"><table><caption>Closing balances and net change</caption>
 <thead><tr><th>Scenario</th><th>Ore per blade</th><th>Fee</th>
-<th class="chart">A's cash change</th><th>Net</th><th>A</th>{"<th>B</th>" if strategy == "competition" else ""}<th>Shop</th><th>Treasury</th>
-<th>Cycles completed</th></tr></thead><tbody>{summary}</tbody></table></div>
+<th class="chart">A's cash change</th><th>Net</th><th>A</th>{b_header}<th>Shop</th><th>Treasury</th>
+<th>{"Joint cycles" if strategy == "shared" else "Cycles completed"}</th></tr></thead><tbody>{summary}</tbody></table></div>
 <p>Opening balances in coins &nbsp; A {start.agents['A'].cash} &middot; B {start.agents['B'].cash}
  &middot; Shop {start.shop} &middot; Treasury {start.treasury}.
 Total currency stays at {start.money()} coins.</p>
@@ -309,7 +356,7 @@ def export(runs: tuple[Scenario, ...], directory: Path) -> None:
         "format_version": 2, "model": "ore-cycle-v2", "assumptions": _assumptions(strategy),
         "strategy": strategy,
         "batch": BATCH, "buy_cost": BUY_COST, "sale_price": SALE_PRICE,
-        "commands_per_cycle": [{"A": op} for op in STRATEGIES[strategy]],
+        "commands_per_cycle": cycle_commands(strategy),
         "attempts": len(runs[0].cycles), "runs": [_record(s) for s in runs],
     }
     finish = final_commands(strategy)

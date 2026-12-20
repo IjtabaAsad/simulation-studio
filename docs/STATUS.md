@@ -1,10 +1,10 @@
 # Current handoff
-Branch: feat/ore-competition based on local feat/starting-cash (db2ef97).
+Branch: feat/shared-salvage based on local feat/ore-competition (c65b7f6).
 GitHub: Last check showed main at 4429dbb and feat/shop-salvage-fee at a951082. No PR refs seen. Subsequent dependent branches local only. CI unverified.
-Milestone: B joins the final blade purchase after A runs the mixed route. Two seeds test both settlement orders in each scenario.
-Run: `.\.venv\Scripts\python.exe compare.py --strategy competition --cycles 1 --stock 4`.
-Result: With nine coins each and four ore, the shop fee gives the blade to the first buyer. Baseline A has seven coins so B wins both orders. With six ore both get blades under the shop fee.
-Limits: Fixed orders demonstrate sensitivity to priority. They do not estimate odds. B waits until the final purchase.
-Compatibility: Competition uses v3 with eight runs, two-actor final commands and actor-specific metrics. No engine changes.
-Tests: 19 focused and 47 full tests passed. Import smoke, diff checks, five v1-v3 replay bundles and 1,792 balance checks passed.
-Next: Compare blade access when both players participate from the first salvage cycle.
+Milestone: Both players share the shop from the first salvage cycle. Reports track individual actions, completed cycles and routes, joint cycles and new blades.
+Run: `.\.venv\Scripts\python.exe compare.py --strategy shared --cycles 1 --stock 6`.
+Result: With nine coins each and the shop fee, one cycle plus two final blades needs eight ore. Six allow one final blade. With unlimited ore both finish 51 cycles under the shop fee. Patch and treasury each reject one sale in cycle 51.
+Limits: Two fixed seeds illustrate priority changes. They do not estimate odds. The minimum varies A's cash only.
+Compatibility: Shared v3 uses both players in each command phase and adds per-player metrics. Existing replay commands and engine are unchanged.
+Tests: 24 focused and 52 full tests passed. Import smoke, diff checks, seven v1-v3 replay bundles and 2,304 balance checks passed.
+Next: Measure how often each player finishes the shared route across a reproducible range of seeds under limited stock.

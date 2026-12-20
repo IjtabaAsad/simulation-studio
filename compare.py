@@ -6,14 +6,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from studio.economy.comparison import STRATEGIES, compare
+from studio.economy.comparison import STRATEGIES, TWO_PLAYER, compare
 from studio.report import export, finding
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--strategy", choices=STRATEGIES, default="salvage",
-                        help="salvage (default), trade, mixed, or competition with a second buyer")
+                        help="shared starts both players together; competition adds B at the final purchase")
     parser.add_argument("--cycles", type=int, default=3, help="attempts per scenario (default 3)")
     parser.add_argument("--starting-cash", type=int, default=9, help="opening coins for A (default 9)")
     parser.add_argument("--stock", type=int, help="initial ore supply (default unlimited)")
@@ -36,7 +36,8 @@ def main() -> None:
 
     print(f"Starting cash for A: {args.starting_cash}")
     print(finding(runs))
-    print(f"{'Scenario':<20} {'A':>5} {'Net':>6} {'Shop':>6} {'Treasury':>10} {'Cycles':>11}")
+    cycles_label = "Joint" if args.strategy == "shared" else "Cycles"
+    print(f"{'Scenario':<20} {'A':>5} {'Net':>6} {'Shop':>6} {'Treasury':>10} {cycles_label:>11}")
     for s in runs:
         print(f"{s.label:<20} {s.final.agents['A'].cash:>5} {s.net:>+6} "
               f"{s.final.shop:>6} {s.final.treasury:>10} {s.completed:>7}/{args.cycles}")
@@ -45,7 +46,10 @@ def main() -> None:
                        if s.cash_blocker else str(s.minimum_cash))
             print(f"  A minimum starting cash: {minimum}. A route: "
                   f"{'completed' if s.route_completed else 'incomplete'}")
-            if s.strategy == "competition":
+            if s.strategy == "shared":
+                print(f"  Cycles: A {s.cycles_completed_by('A')}, B {s.cycles_completed_by('B')}. "
+                      f"B route: {'completed' if s.b_route_completed else 'incomplete'}")
+            if s.strategy in TWO_PLAYER:
                 order = ", ".join(f"{e.actor} {e.result}" for e in s.purchases)
                 print(f"  Purchase order: {order}. New blades: A {s.delivered('A')}, "
                       f"B {s.delivered('B')}. B cash: {s.final.agents['B'].cash}")

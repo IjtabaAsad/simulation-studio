@@ -115,6 +115,25 @@ The final command maps contain both actors. CSV and JSON ledger rows add `seed`,
 `completed` covers all commands in a row. `route_completed`, `minimum_cash` and
 `cash_blocker` describe A alone under that order.
 
+### Sharing the shop from the first cycle
+
+Run `.\.venv\Scripts\python.exe compare.py --strategy shared --cycles 1 --stock 6`.
+Both players buy, craft, salvage and sell in every cycle. They then try to buy,
+craft and keep a blade. Each contested tick advances the scheduler. Seeds 42 and
+1000 select different opening orders. Later orders can change or coincide.
+
+With nine starting coins each and the shop fee, both players complete one salvage
+cycle using four ore. Six starting ore leave one batch for the final purchase.
+Eight let both players finish. In `competition`, B waits until the final purchase,
+so six ore suffice for both. These are fixed scripts, not estimates of win rates.
+
+Shared replay v3 uses both actors in `commands_per_cycle` and `commands_after_cycles`.
+The CSV and JSON ledger record purchase order and results for every attempt.
+`a_completed` and `b_completed` describe each player's actions in that row.
+`completed` requires both. `route_completed` and `b_route_completed` include all
+cycles and a newly delivered final blade for A and B respectively. `b_cash_change`
+tracks B's contribution to the currency balance. The minimum still varies only A's cash.
+
 ## Compatibility
 
 The comparison now returns four scenarios. The former Remedy row is named Treasury fee. Version 2 exports include a fee_recipient metric. World(fee=1) still pays the treasury. Use World(fee=1, fee_recipient="shop") to credit the shop on accepted salvage. Older checkpoints without feeRecipient restore with the treasury default.

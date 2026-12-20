@@ -277,6 +277,86 @@ class ComparisonTests(unittest.TestCase):
             self.assertNotIn("Only A trades", html)
             self.assertIn("1 of 2 purchase orders", html)
 
+    def test_shared_consumes_two_batches_per_cycle(self):
+        late = compare(1, strategy="competition", stock=6)
+        shared = compare(1, strategy="shared", stock=6)
+        for control, s in zip(late[-2:], shared[-2:], strict=True):
+            self.assertEqual(control.cycles[0].stock, 4)
+            self.assertEqual((control.delivered("A"), control.delivered("B")), (1, 1))
+            self.assertEqual(s.cycles[0].stock, 2)
+            self.assertEqual((s.cycles[0].cash, s.cycles[0].b_cash, s.cycles[0].shop), (9, 9, 100))
+            self.assertEqual(s.completed, 1)
+            self.assertNotEqual(s.route_completed, s.b_route_completed)
+            self.assertEqual(s.delivered("A") + s.delivered("B"), 1)
+        self.assertTrue(shared[-2].route_completed)
+        self.assertTrue(shared[-1].b_route_completed)
+        for s in compare(1, strategy="shared", stock=8)[-2:]:
+            self.assertTrue(s.route_completed and s.b_route_completed)
+            self.assertEqual((s.minimum_cash, s.final.stock), (9, 0))
+
+    def test_shared_counts_each_actor_and_tracks_changing_priority(self):
+        for s in compare(2, strategy="shared", stock=6)[-2:]:
+            self.assertEqual(s.completed, 1)
+            counts = [s.cycles_completed_by(actor) for actor in ("A", "B")]
+            self.assertEqual(sorted(counts), [1, 2])
+            self.assertFalse(s.route_completed or s.b_route_completed)
+        for s in compare(2, strategy="shared", stock=10)[-2:]:
+            first = s.cycles[0].events[0].actor
+            self.assertNotEqual(first, s.purchases[0].actor)
+            self.assertEqual(s.delivered(first), 0)
+            self.assertEqual(s.delivered(s.purchases[0].actor), 1)
+
+    def test_shared_rejections_do_not_credit_a_retained_blade(self):
+        for s in compare(1, strategy="shared", stock=8, starting_cash=8)[-2:]:
+            self.assertEqual((s.cycles_completed_by("A"), s.cycles_completed_by("B")), (0, 1))
+            self.assertEqual(s.final.agents["A"].blade, 1)
+            self.assertEqual(s.delivered("A"), 0)
+            self.assertFalse(s.route_completed)
+            self.assertTrue(s.b_route_completed)
+            self.assertEqual(s.minimum_cash, 9)
+
+    def test_shared_shop_liquidity_at_cycle_51(self):
+        runs = compare(51, strategy="shared")
+        for s in runs[2:6]:
+            self.assertEqual(s.cycles[49].shop, 0)
+            self.assertEqual(s.completed, 50)
+            self.assertEqual(len(s.cycles[50].rejections), 1)
+            self.assertEqual(s.cycles[50].rejections[0].result, "liquidity")
+            self.assertEqual(s.cycles_completed_by("A") + s.cycles_completed_by("B"), 101)
+        for s in runs[-2:]:
+            self.assertTrue(s.route_completed and s.b_route_completed)
+            self.assertTrue(all(row.shop == 100 for row in s.cycles))
+        for s in runs:
+            for row in s.ledger:
+                self.assertEqual(row.cash_change + row.b_cash_change + row.shop_change
+                                 + row.treasury_change, 0)
+
+    def test_shared_export_and_replay(self):
+        runs = compare(2, strategy="shared", stock=6)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "shared"
+            export(runs, target)
+            bundle = json.loads((target / "replay.json").read_text(encoding="utf-8"))
+            self.assertEqual(bundle["format_version"], 3)
+            self.assertEqual(bundle["commands_per_cycle"],
+                             [{"A": op, "B": op} for op in ("buy", "craft", "salvage", "sell")])
+            commands = bundle["commands_per_cycle"] * bundle["attempts"] + bundle["commands_after_cycles"]
+            for item in bundle["runs"]:
+                end, events = run(World.restore(item["initial"]), commands)
+                self.assertEqual(end.checkpoint(), item["final"])
+                self.assertEqual([list(e) for e in events], item["events"])
+            with (target / "metrics.csv").open(encoding="utf-8", newline="") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), 24)
+            self.assertEqual(rows[-3]["buy_order"], "B A")
+            self.assertEqual(rows[-2]["a_completed"], "False")
+            self.assertEqual(rows[-2]["b_completed"], "True")
+            self.assertEqual(rows[0]["b_cash_change"], "-2")
+            html = (target / "index.html").read_text(encoding="utf-8")
+            self.assertIn("Joint cycles", html)
+            self.assertIn("B cycles", html)
+            self.assertNotIn("B starts with nine coins and waits", html)
+
     def test_invalid_arguments(self):
         for value in (True, 0, -1, 1.5):
             with self.subTest(cycles=value), self.assertRaises(ValueError):
