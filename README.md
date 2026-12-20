@@ -186,6 +186,8 @@ For N cycles, use 4N + 2 ore to leave one final batch if both players buy every 
 Reuse the same sample size and sampler seed across horizons. These paired observations
 measure association with opening order. They do not isolate a causal effect.
 
+See the [Economy Lab findings and repeated shortage experiment](docs/ECONOMY_LAB.md).
+
 ## Compatibility
 
 The comparison now returns four scenarios. The former Remedy row is named Treasury fee. Version 2 exports include a fee_recipient metric. World(fee=1) still pays the treasury. Use World(fee=1, fee_recipient="shop") to credit the shop on accepted salvage. Older checkpoints without feeRecipient restore with the treasury default.
