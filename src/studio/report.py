@@ -1,0 +1,176 @@
+"""Local exports for the scripted Economy Lab comparison."""
+
+import csv
+import json
+from dataclasses import asdict
+from html import escape
+from pathlib import Path
+
+from .economy.comparison import OPERATIONS, Cycle, Scenario
+from .economy.engine import BATCH, BUY_COST, SALE_PRICE
+
+ASSUMPTIONS = (
+    "Only A trades. B keeps nine coins. Each attempt uses four ticks, even after a rejection.",
+    "A buys two ore, crafts a blade, salvages it and sells all available ore.",
+    "Cash changes exclude unsold items. The shop has a finite wallet and no external funding.",
+    "This is one scripted model run per scenario. Player adoption and normal progression are untested.",
+)
+
+
+def _reasons(row: Cycle) -> str:
+    return ", ".join(f"t{e.tick} {e.kind} ({e.result})" for e in row.rejections)
+
+
+def metrics(scenario: Scenario, row: Cycle) -> dict:
+    fields = asdict(row)
+    del fields["events"]
+    return {
+        "scenario": scenario.name, "yield_qty": scenario.initial.yield_qty,
+        "fee": scenario.initial.fee, **fields, "completed": row.completed,
+        "rejections": _reasons(row),
+    }
+
+
+def _record(scenario: Scenario) -> dict:
+    return {
+        "name": scenario.name,
+        "initial": scenario.initial.checkpoint(),
+        "final": scenario.final.checkpoint(),
+        "cycles": [metrics(scenario, row) for row in scenario.cycles],
+        "events": [list(event) for row in scenario.cycles for event in row.events],
+    }
+
+
+def finding(runs: tuple[Scenario, ...]) -> str:
+    _, patch, remedy = runs
+    if not all(s.cycles[0].completed for s in runs):
+        return "The first attempt was blocked. Check the rejected actions before comparing returns."
+
+    def outcome(change: int) -> str:
+        if change == 0:
+            return "breaks even"
+        verb = "earns" if change > 0 else "loses"
+        unit = "coin" if abs(change) == 1 else "coins"
+        return f"{verb} {abs(change)} {unit}"
+
+    b, p, r = (outcome(s.cycles[0].cash_change) for s in runs)
+    paid = remedy.final.treasury - remedy.initial.treasury
+    unit = "coin" if paid == 1 else "coins"
+    wallets = (f"The shop ends with {patch.final.shop} coins in both patched scenarios."
+               if patch.final.shop == remedy.final.shop else
+               f"The shop ends with {patch.final.shop} coins under the patch "
+               f"and {remedy.final.shop} with the remedy.")
+    return (f"On the first cycle A {b} at baseline, {p} with the patch and {r} with the fee. "
+            f"The fee redirects {paid} {unit} to the treasury over the run. {wallets}")
+
+
+def _summary(s: Scenario, scale: int) -> str:
+    width = 50 * abs(s.net) / scale
+    direction = "loss" if s.net < 0 else "gain"
+    total = len(s.cycles)
+    return f"""<tr><th scope="row">{escape(s.name)}</th>
+    <td>{s.initial.yield_qty}</td><td>{s.initial.fee}</td>
+    <td class="chart"><div class="axis"><i class="{direction}" style="width:{width:.3f}%"></i></div></td>
+    <td><strong>{s.net:+d}</strong></td><td>{s.final.agents['A'].cash}</td>
+    <td>{s.final.shop}</td><td>{s.final.treasury}</td><td>{s.completed} / {total}</td></tr>"""
+
+
+def _detail(s: Scenario, row: Cycle) -> str:
+    trace = "".join(
+        f"<li>Tick {e.tick} &middot; {escape(e.kind)} &rarr; {escape(e.result)}</li>"
+        for e in row.events
+    )
+    status = escape(_reasons(row)) or "Completed"
+    return f"""<tr><th scope="row">{escape(s.name)}</th>
+    <td>{row.cash} ({row.cash_change:+d})</td><td>{row.shop} ({row.shop_change:+d})</td>
+    <td>{row.treasury} ({row.treasury_change:+d})</td>
+    <td class="result"><details><summary>{status}</summary><ol>{trace}</ol></details></td></tr>"""
+
+
+def render_html(runs: tuple[Scenario, ...]) -> str:
+    start = runs[0].initial
+    stock = "unlimited" if start.stock is None else str(start.stock)
+    scale = max(1, *(abs(s.net) for s in runs))
+    summary = "".join(_summary(s, scale) for s in runs)
+    cycles = []
+    for group in zip(*(s.cycles for s in runs), strict=True):
+        row = group[0]
+        start_tick = row.tick - len(OPERATIONS) + 1
+        rows = "".join(_detail(s, item) for s, item in zip(runs, group))
+        cycles.append(f"""<div class="scroll"><table>
+        <caption>Cycle {row.number} &nbsp; <small>Ticks {start_tick}&ndash;{row.tick}</small></caption>
+        <thead><tr><th>Scenario</th><th>A</th><th>Shop</th><th>Treasury</th>
+        <th class="result">Outcome and trace</th></tr></thead><tbody>{rows}</tbody></table></div>""")
+    notes = "".join(f"<li>{escape(note)}</li>" for note in ASSUMPTIONS)
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Salvage returns | Simulation Studio</title><style>{_STYLE}</style></head>
+<body><main>
+<header><b>Simulation Studio / Economy Lab</b>
+<nav><a href="metrics.csv" download>Metrics CSV</a> <a href="replay.json" download>Replay JSON</a></nav></header>
+<h1>Salvage returns</h1>
+<p class="lead">{escape(finding(runs))}</p>
+<p>Seed {start.rng} &middot; {runs[0].final.tick} ticks &middot; Starting ore supply {stock}</p>
+<div class="scroll"><table><caption>Closing balances and net change</caption>
+<thead><tr><th>Scenario</th><th>Ore per blade</th><th>Fee</th>
+<th class="chart">A's cash change</th><th>Net</th><th>A</th><th>Shop</th><th>Treasury</th>
+<th>Completed</th></tr></thead><tbody>{summary}</tbody></table></div>
+<p>Opening balances in coins &nbsp; A {start.agents['A'].cash} &middot; B {start.agents['B'].cash}
+ &middot; Shop {start.shop} &middot; Treasury {start.treasury}.
+Total currency stays at {start.money()} coins.</p>
+<h2>Cycle ledger</h2>
+<p>Each balance shows the change since the previous cycle in parentheses.
+Select an outcome to inspect its ordered events.</p>
+{''.join(cycles)}
+<h2>Model limits</h2><ul>{notes}</ul>
+</main></body></html>"""
+
+
+_STYLE = """
+*{box-sizing:border-box}
+body{margin:0;background:#eff5f8;color:#132d47;font:16px/1.55 "Segoe UI",sans-serif}
+main{max-width:1080px;margin:auto;padding:32px clamp(16px,4vw,48px) 64px}
+header,nav{display:flex;flex-wrap:wrap;gap:18px;justify-content:space-between}
+header{padding-bottom:18px;border-bottom:2px solid #132d47}
+a,summary{color:#4140ac;text-underline-offset:4px;cursor:pointer}
+:focus-visible{outline:3px solid #4f4dc7;outline-offset:3px}
+h1{font-size:clamp(36px,6vw,64px);letter-spacing:-.05em;margin:32px 0 6px;line-height:1.1}
+h2{font-size:30px;letter-spacing:-.03em;margin:44px 0 6px}
+p,ul{max-width:72ch;margin:10px 0 18px}
+.lead{font-size:20px;max-width:66ch}
+.scroll{overflow:auto;margin:20px 0 12px}
+table{width:100%;background:white;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}
+caption{text-align:left;font-weight:650;font-size:19px;padding:0 0 8px}
+small{font-weight:400}
+th,td{padding:11px 12px;border-bottom:1px solid #d4e4ed;white-space:nowrap}
+th:first-child,.result{text-align:left}
+thead{font-size:14px;background:#d4e4ed}
+.chart{width:25%;min-width:156px;text-align:center}
+.axis{height:22px;position:relative;background:linear-gradient(to right,transparent 49.5%,#132d47 49.5% 50.5%,transparent 50.5%)}
+.axis i{position:absolute;top:4px;height:14px}
+.gain{left:50%;background:#007467}.loss{right:50%;background:#a24421}
+.result{width:45%;white-space:normal;min-width:200px}
+summary{padding:3px 0}
+ol{padding-left:24px;font:14px/1.7 Consolas,monospace}
+@media(max-width:740px){.chart{display:none}th,td{padding:9px 7px;font-size:14px}}
+@media print{body{background:white}main{padding:0}nav,.chart{display:none}.scroll{overflow:visible;break-inside:avoid}th,td{padding:6px;font-size:12px}}
+"""
+
+
+def export(runs: tuple[Scenario, ...], directory: Path) -> None:
+    """Create a new directory so a prior comparison is never overwritten."""
+    bundle = {
+        "format_version": 1, "model": "ore-cycle-v1", "assumptions": ASSUMPTIONS,
+        "batch": BATCH, "buy_cost": BUY_COST, "sale_price": SALE_PRICE,
+        "commands_per_cycle": [{"A": op} for op in OPERATIONS],
+        "attempts": len(runs[0].cycles), "runs": [_record(s) for s in runs],
+    }
+    directory.mkdir(parents=True, exist_ok=False)
+    with (directory / "metrics.csv").open("x", encoding="utf-8", newline="") as out:
+        writer = csv.DictWriter(out, fieldnames=list(bundle["runs"][0]["cycles"][0]))
+        writer.writeheader()
+        for record in bundle["runs"]:
+            writer.writerows(record["cycles"])
+    (directory / "replay.json").write_text(json.dumps(bundle, indent=2), encoding="utf-8")
+    (directory / "index.html").write_text(render_html(runs), encoding="utf-8")

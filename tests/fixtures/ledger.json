@@ -1,0 +1,52 @@
+{
+  "initial": {"A": 9, "B": 9, "shop": 100, "treasury": 0},
+  "stock": null,
+  "capacity": 4,
+  "seed": 42,
+  "commands": [{"A": "buy"}, {"A": "craft"}, {"A": "salvage"}, {"A": "sell"}],
+  "cases": {
+    "baseline": {
+      "yield_qty": 2,
+      "fee": 0,
+      "expected": {"A": 7, "B": 9, "shop": 102, "treasury": 0}
+    },
+    "profitable_patch": {
+      "yield_qty": 3,
+      "fee": 0,
+      "expected": {"A": 10, "B": 9, "shop": 99, "treasury": 0}
+    },
+    "fee_remedy": {
+      "yield_qty": 3,
+      "fee": 1,
+      "expected": {"A": 9, "B": 9, "shop": 99, "treasury": 1}
+    }
+  },
+  "rejection_cases": {
+    "finite_stock": {
+      "stock": 2,
+      "yield_qty": 3,
+      "fee": 0,
+      "extra_commands": [{"A": "buy"}],
+      "results": ["ok", "ok", "ok", "ok", "stock"],
+      "expected": {"A": 10, "B": 9, "shop": 99, "treasury": 0},
+      "final_stock": 0,
+      "inventory_A": {"ore": 0, "blade": 0}
+    },
+    "capacity": {
+      "capacity": 2,
+      "yield_qty": 3,
+      "fee": 0,
+      "results": ["ok", "ok", "capacity", "ore"],
+      "expected": {"A": 1, "B": 9, "shop": 108, "treasury": 0},
+      "inventory_A": {"ore": 0, "blade": 1}
+    },
+    "insufficient_funds": {
+      "initial": {"A": 8, "B": 8, "shop": 100, "treasury": 0},
+      "yield_qty": 3,
+      "fee": 1,
+      "results": ["ok", "ok", "cash", "ore"],
+      "expected": {"A": 0, "B": 8, "shop": 108, "treasury": 0},
+      "inventory_A": {"ore": 0, "blade": 1}
+    }
+  }
+}

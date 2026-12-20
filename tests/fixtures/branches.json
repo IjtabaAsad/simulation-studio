@@ -1,0 +1,50 @@
+{
+  "fee_branch": {
+    "after_tick": 2,
+    "changes": {"fee": 1},
+    "commands": [{"A": "salvage"}, {"A": "sell"}],
+    "expected": {
+      "w": {
+        "tick": 4, "seq": 6, "rng": 42,
+        "stock": null, "cap": 4, "yieldQty": 3, "fee": 1,
+        "shop": 99, "treasury": 1,
+        "agents": {
+          "A": {"cash": 9, "ore": 0, "blade": 0, "job": null},
+          "B": {"cash": 9, "ore": 0, "blade": 0, "job": null}
+        }
+      },
+      "events": [
+        [3, 3, "A", "complete", "blade+1"],
+        [4, 3, "A", "salvage", "ok"],
+        [5, 4, "A", "complete", "ore+3"],
+        [6, 4, "A", "sell", "ok"]
+      ]
+    }
+  },
+  "yield_branch": {
+    "after_tick": 3,
+    "checkpoint": {
+      "tick": 3, "seq": 4, "rng": 42,
+      "stock": null, "cap": 4, "yieldQty": 3, "fee": 0,
+      "shop": 108, "treasury": 0,
+      "agents": {
+        "A": {"cash": 1, "ore": 0, "blade": 0, "job": {"due": 4, "item": "ore", "qty": 3}},
+        "B": {"cash": 9, "ore": 0, "blade": 0, "job": null}
+      }
+    },
+    "changes": {"yieldQty": 2},
+    "commands": [{}],
+    "expected": {
+      "w": {
+        "tick": 4, "seq": 5, "rng": 42,
+        "stock": null, "cap": 4, "yieldQty": 2, "fee": 0,
+        "shop": 108, "treasury": 0,
+        "agents": {
+          "A": {"cash": 1, "ore": 3, "blade": 0, "job": null},
+          "B": {"cash": 9, "ore": 0, "blade": 0, "job": null}
+        }
+      },
+      "events": [[5, 4, "A", "complete", "ore+3"]]
+    }
+  }
+}

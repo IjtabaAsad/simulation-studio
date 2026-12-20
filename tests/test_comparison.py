@@ -1,0 +1,84 @@
+"""Exercise comparison metrics and round-trip exported scenarios offline."""
+
+import csv
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from studio.economy import World, run
+from studio.economy.comparison import compare
+from studio.report import export, finding, render_html
+
+
+class ComparisonTests(unittest.TestCase):
+    def test_same_horizon_and_currency_conservation(self):
+        runs = compare()
+        self.assertEqual([s.final.tick for s in runs], [12, 12, 12])
+        self.assertEqual([s.net for s in runs], [-2, 3, 0])
+        self.assertEqual([s.completed for s in runs], [1, 3, 3])
+        self.assertEqual([s.final.shop for s in runs], [102, 97, 97])
+        self.assertEqual([s.final.treasury for s in runs], [0, 0, 3])
+        for s in runs:
+            self.assertEqual(sum(row.cash_change for row in s.cycles), s.net)
+            for row in s.cycles:
+                self.assertEqual(row.cash_change + row.shop_change + row.treasury_change, 0)
+                self.assertEqual(row.cash + row.shop + row.treasury + 9, 118)
+        self.assertEqual(runs[0].cycles[1].rejections[0].result, "cash")
+
+    def test_stock_exhaustion_and_blocked_start(self):
+        patch = compare(2, stock=2)[1]
+        self.assertEqual(patch.completed, 1)
+        self.assertEqual(patch.cycles[1].stock, 0)
+        self.assertEqual(patch.cycles[1].rejections[0].result, "stock")
+        blocked = compare(1, stock=0)
+        self.assertTrue(all(s.completed == s.net == 0 for s in blocked))
+        self.assertIn("blocked", finding(blocked))
+        self.assertIn("buy (stock)", render_html(blocked))
+
+    def test_unpaid_sale_is_not_a_completed_cycle(self):
+        patch = compare(101)[1]
+        last = patch.cycles[-1]
+        self.assertEqual(patch.completed, 100)
+        self.assertEqual(last.rejections[0].result, "liquidity")
+        self.assertEqual((last.ore, last.cash_change), (3, -8))
+
+    def test_invalid_arguments(self):
+        for value in (True, 0, -1, 1.5):
+            with self.subTest(cycles=value), self.assertRaises(ValueError):
+                compare(value)
+        with self.assertRaises(ValueError):
+            compare(stock=-1)
+
+    def test_reproduce_export_and_protect_previous_output(self):
+        runs = compare()
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "run"
+            export(runs, target)
+            source = (target / "replay.json").read_text(encoding="utf-8")
+            bundle = json.loads(source)
+            for item in bundle["runs"]:
+                end, events = run(
+                    World.restore(item["initial"]),
+                    bundle["commands_per_cycle"] * bundle["attempts"],
+                )
+                self.assertEqual(end.checkpoint(), item["final"])
+                self.assertEqual([list(e) for e in events], item["events"])
+            with (target / "metrics.csv").open(encoding="utf-8", newline="") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), 9)
+            self.assertIn("t5 buy (cash)", rows[1]["rejections"])
+            self.assertEqual(rows[1]["completed"], "False")
+            for row, cycle in zip(rows, (c for s in runs for c in s.cycles), strict=True):
+                self.assertEqual(int(row["cash_change"]), cycle.cash_change)
+                self.assertEqual(int(row["shop"]), cycle.shop)
+                self.assertEqual(int(row["treasury"]), cycle.treasury)
+            html = (target / "index.html").read_text(encoding="utf-8")
+            self.assertEqual(html.count("<details>"), 9)
+            self.assertIn("t5 buy (cash)", html)
+            with self.assertRaises(FileExistsError):
+                export(compare(1), target)
+            self.assertEqual((target / "replay.json").read_text(encoding="utf-8"), source)

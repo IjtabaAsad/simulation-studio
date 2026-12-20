@@ -1,0 +1,35 @@
+{
+  "checkpoint": {
+    "w": {
+      "tick": 2, "seq": 2, "rng": 42,
+      "stock": null, "cap": 4, "yieldQty": 3, "fee": 0,
+      "shop": 108, "treasury": 0,
+      "agents": {
+        "A": {"cash": 1, "ore": 0, "blade": 0, "job": {"due": 3, "item": "blade", "qty": 1}},
+        "B": {"cash": 9, "ore": 0, "blade": 0, "job": null}
+      }
+    },
+    "events": [
+      [1, 1, "A", "buy", "ok"],
+      [2, 2, "A", "craft", "ok"]
+    ]
+  },
+  "resume_commands": [{"A": "salvage"}, {"A": "sell"}],
+  "expected_resume": {
+    "w": {
+      "tick": 4, "seq": 6, "rng": 42,
+      "stock": null, "cap": 4, "yieldQty": 3, "fee": 0,
+      "shop": 99, "treasury": 0,
+      "agents": {
+        "A": {"cash": 10, "ore": 0, "blade": 0, "job": null},
+        "B": {"cash": 9, "ore": 0, "blade": 0, "job": null}
+      }
+    },
+    "events": [
+      [3, 3, "A", "complete", "blade+1"],
+      [4, 3, "A", "salvage", "ok"],
+      [5, 4, "A", "complete", "ore+3"],
+      [6, 4, "A", "sell", "ok"]
+    ]
+  }
+}

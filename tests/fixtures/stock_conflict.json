@@ -1,0 +1,23 @@
+{
+  "seed": 42,
+  "stock": 2,
+  "command_orders": [
+    [["A", "buy"], ["B", "buy"]],
+    [["B", "buy"], ["A", "buy"]]
+  ],
+  "expected": {
+    "tick": 1,
+    "seq": 2,
+    "rng": 1083814273,
+    "stock": 0,
+    "balances": {"A": 1, "B": 9, "shop": 108, "treasury": 0},
+    "inventory": {
+      "A": {"ore": 2, "blade": 0},
+      "B": {"ore": 0, "blade": 0}
+    },
+    "events": [
+      [1, 1, "A", "buy", "ok"],
+      [2, 1, "B", "buy", "stock"]
+    ]
+  }
+}
