@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from studio.economy import World, run
 from studio.economy.comparison import compare, completion_counts
-from studio.report import export, finding, render_html
+from studio.report import export, export_batches, finding, render_html
 
 
 class ComparisonTests(unittest.TestCase):
@@ -448,6 +448,55 @@ class ComparisonTests(unittest.TestCase):
             self.assertIn("5 runs per scenario", html)
             with (target / "summary.csv").open(encoding="utf-8", newline="") as f:
                 self.assertEqual([r["trials"] for r in csv.DictReader(f)], ["5"] * 4)
+
+    def test_batch_sampling_is_reproducible_and_paired(self):
+        def sample(seed):
+            return compare(1, strategy="shared", stock=6, sample_size=11, sampler_seed=seed)
+
+        first, second = sample(42), sample(43)
+        self.assertEqual(first, compare(1, strategy="shared", stock=6, sample_size=11))
+        self.assertEqual(second, sample(43))
+        self.assertNotEqual(first[0].initial.rng, second[0].initial.rng)
+        for runs in (first, second):
+            seeds = [s.initial.rng for s in runs]
+            self.assertEqual(seeds, seeds[:11] * 4)
+        for invalid in (True, -1, 0.5):
+            with self.assertRaises(ValueError):
+                sample(invalid)
+        with self.assertRaises(ValueError):
+            compare(strategy="shared", sampler_seed=43)
+
+    def test_batch_report_and_replay_metadata(self):
+        batches = [compare(1, strategy="shared", stock=6, sample_size=20, sampler_seed=seed)
+                   for seed in (42, 43, 44)]
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "batches"
+            export_batches(iter(batches), target)
+            with (target / "batches.csv").open(encoding="utf-8", newline="") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), 12)
+            html = (target / "index.html").read_text(encoding="utf-8")
+            rates = []
+            for index, runs in enumerate(batches, 1):
+                folder = target / f"batch-{index}"
+                bundle = json.loads((folder / "replay.json").read_text(encoding="utf-8"))
+                self.assertEqual(bundle["sampling"]["sampler_seed"], 41 + index)
+                self.assertEqual(bundle["runs"][0]["initial"], runs[0].initial.checkpoint())
+                self.assertIn(f"batch-{index}/index.html", html)
+                count = sum(s.route_completed for s in runs[-20:])
+                self.assertEqual(int(rows[4 * index - 1]["a_only"]), count)
+                rates.append(count / 20)
+            avg = sum(rates) / 3
+            sd = (sum((rate - avg)**2 for rate in rates) / 2)**0.5
+            self.assertIn(f"{avg:.3%}</strong></td><td>{min(rates):.2%}", html)
+            self.assertIn(f"{max(rates):.2%}</td><td>{100 * sd:.2f}", html)
+            with self.assertRaises(FileExistsError):
+                export_batches(batches, target)
+            with self.assertRaises(ValueError):
+                export_batches([batches[0], batches[0]], target / "duplicate")
+            with self.assertRaises(ValueError):
+                export_batches([batches[0], compare(1, strategy="shared", sample_size=4,
+                                                    sampler_seed=45)], target / "different")
 
     def test_invalid_arguments(self):
         for value in (True, 0, -1, 1.5):

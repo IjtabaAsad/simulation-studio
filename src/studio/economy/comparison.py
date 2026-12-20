@@ -71,6 +71,7 @@ class Scenario:
     cash_blocker: Event | None = None
     seed_range: tuple[int, int] | None = None
     sample_size: int | None = None
+    sampler_seed: int = SAMPLE_SEED
 
     @property
     def is_sweep(self) -> bool:
@@ -166,7 +167,7 @@ def _mixed_minimum(
 
 def _simulate(
     name: str, initial: World, count: int, strategy: str,
-    seed_range: tuple[int, int] | None, sample_size: int | None,
+    seed_range: tuple[int, int] | None, sample_size: int | None, sampler_seed: int,
 ) -> Scenario:
     current = initial
     rows = []
@@ -189,16 +190,18 @@ def _simulate(
         minimum, blocker = _mixed_minimum(initial, count, strategy)
         return Scenario(name, initial, current, tuple(rows), strategy, progression,
                         minimum_cash=minimum, cash_blocker=blocker,
-                        seed_range=seed_range, sample_size=sample_size)
+                        seed_range=seed_range, sample_size=sample_size, sampler_seed=sampler_seed)
     return Scenario(name, initial, current, tuple(rows), strategy)
 
 
-def stratified_seeds(size: int) -> Iterator[int]:
+def stratified_seeds(size: int, sampler_seed: int = SAMPLE_SEED) -> Iterator[int]:
     """Choose one seed per disjoint interval without touching the simulation RNG."""
     space = 1 << 32
     if type(size) is not int or not 1 <= size <= space:
         raise ValueError("Sample size must be an integer from 1 to 4294967296")
-    sampler = Random(SAMPLE_SEED)
+    if type(sampler_seed) is not int or sampler_seed < 0:
+        raise ValueError("Sampler seed must be a nonnegative integer")
+    sampler = Random(sampler_seed)
     for i in range(size):
         yield sampler.randrange(i * space // size, (i + 1) * space // size)
 
@@ -206,6 +209,7 @@ def stratified_seeds(size: int) -> Iterator[int]:
 def compare(
     cycles: int = 3, *, stock: int | None = None, strategy: str = "salvage", starting_cash: int = 9,
     seed_range: tuple[int, int] | None = None, sample_size: int | None = None,
+    sampler_seed: int = SAMPLE_SEED,
 ) -> tuple[Scenario, ...]:
     """Attempt the full strategy each cycle, including after any rejection."""
     if strategy not in STRATEGIES:
@@ -213,10 +217,12 @@ def compare(
     if type(cycles) is not int or cycles < 1:
         raise ValueError("cycles must be a positive integer")
     seeds = COMPETITION_SEEDS if strategy in TWO_PLAYER else (42,)
+    if sample_size is None and sampler_seed != SAMPLE_SEED:
+        raise ValueError("A sampler seed requires a sample size")
     if sample_size is not None:
         if strategy != "shared" or seed_range is not None:
             raise ValueError("Sampling requires shared runs without a consecutive seed range")
-        seeds = tuple(stratified_seeds(sample_size))
+        seeds = tuple(stratified_seeds(sample_size, sampler_seed))
     elif seed_range is not None:
         if strategy != "shared":
             raise ValueError("A seed range requires the shared strategy")
@@ -228,7 +234,7 @@ def compare(
         _simulate(
             name, World(rng=seed, stock=stock, yield_qty=qty, fee=fee, fee_recipient=recipient,
                         agents={"A": Agent(cash=starting_cash), "B": Agent()}),
-            cycles, strategy, seed_range, sample_size,
+            cycles, strategy, seed_range, sample_size, sampler_seed,
         )
         for name, qty, fee, recipient in SCENARIOS
         for seed in seeds

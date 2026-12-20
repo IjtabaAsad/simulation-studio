@@ -2,11 +2,14 @@
 
 import csv
 import json
+from collections.abc import Iterable
+from decimal import Decimal
 from html import escape
 from pathlib import Path
+from statistics import stdev
 
 from .economy.comparison import (
-    SAMPLE_SEED, STRATEGIES, TWO_PLAYER, Cycle, Scenario, completion_counts, cycle_commands, final_commands,
+    STRATEGIES, TWO_PLAYER, Cycle, Scenario, completion_counts, cycle_commands, final_commands,
 )
 from .economy.engine import BATCH, BUY_COST, SALE_PRICE, Event
 
@@ -266,7 +269,7 @@ def _detail(s: Scenario, row: Cycle) -> str:
 def _sweep_html(runs: tuple[Scenario, ...]) -> str:
     sample = runs[0]
     if sample.sample_size is not None:
-        selection = f"One seed per interval across the 32-bit range (sampler seed {SAMPLE_SEED})"
+        selection = f"One seed per interval across the 32-bit range (sampler seed {sample.sampler_seed})"
     else:
         first, last = sample.seed_range
         selection = f"Seeds {first} to {last}"
@@ -401,7 +404,7 @@ def export(runs: tuple[Scenario, ...], directory: Path) -> None:
         bundle.update(format_version=3, commands_after_cycles=finish)
     if runs[0].sample_size is not None:
         bundle["sampling"] = {"method": "stratified-u32", "size": runs[0].sample_size,
-                              "sampler_seed": SAMPLE_SEED}
+                              "sampler_seed": runs[0].sampler_seed}
     directory.mkdir(parents=True, exist_ok=False)
     if runs[0].is_sweep:
         summary = completion_counts(runs)
@@ -416,3 +419,68 @@ def export(runs: tuple[Scenario, ...], directory: Path) -> None:
             writer.writerows(record["cycles"])
     (directory / "replay.json").write_text(json.dumps(bundle, indent=2), encoding="utf-8")
     (directory / "index.html").write_text(render_html(runs), encoding="utf-8")
+
+
+def export_batches(batches: Iterable[tuple[Scenario, ...]], directory: Path) -> None:
+    """Export each batch separately and retain only counts for the combined report."""
+    rows = []
+    links = []
+    seen = set()
+    for index, runs in enumerate(batches, 1):
+        if not runs or runs[0].sample_size is None:
+            raise ValueError("Expected sampled batches")
+        sample = runs[0]
+        settings = (sample.sample_size, len(sample.cycles), sample.initial.stock,
+                    sample.initial.agents["A"].cash)
+        if index == 1:
+            expected = settings
+            directory.mkdir(parents=True, exist_ok=False)
+        if settings != expected or sample.sampler_seed in seen:
+            raise ValueError("Batches require matching settings and distinct sampler seeds")
+        seen.add(sample.sampler_seed)
+        folder = f"batch-{index}"
+        export(runs, directory / folder)
+        links.append(f'<a href="{folder}/index.html">Batch {index} (seed {sample.sampler_seed})</a>')
+        for counts in completion_counts(runs):
+            rows.append(dict(batch=index, sampler_seed=sample.sampler_seed, **counts))
+        del runs
+    if not rows:
+        raise ValueError("Expected sampled batches")
+    with (directory / "batches.csv").open("x", encoding="utf-8", newline="") as out:
+        writer = csv.DictWriter(out, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    (directory / "index.html").write_text(_batch_html(rows, links, sample), encoding="utf-8")
+
+
+def _batch_html(rows: list[dict], links: list[str], sample: Scenario) -> str:
+    table = []
+    for name in dict.fromkeys(row["scenario"] for row in rows):
+        group = [row for row in rows if row["scenario"] == name]
+        for actor in ("A", "B"):
+            finishes = [row[actor.lower() + "_only"] + row["both"] for row in group]
+            trials = group[0]["trials"]
+            average = Decimal(sum(finishes)) / (len(group) * trials)
+            rates = [count / trials for count in finishes]
+            spread = f"{100 * stdev(rates):.2f}" if len(rates) > 1 else "N/A"
+            table.append(f"""<tr><th scope="row">{escape(name)}</th><td>{actor}</td>
+<td><strong>{average:.3%}</strong></td><td>{min(rates):.2%}</td>
+<td>{max(rates):.2%}</td><td>{spread}</td></tr>""")
+    start = sample.initial
+    stock = "unlimited" if start.stock is None else start.stock
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Completion across batches</title><style>{_STYLE}</style></head><body><main>
+<header><b>Simulation Studio / Economy Lab</b><a href="batches.csv" download>Batch counts CSV</a></header>
+<h1>Completion across batches</h1>
+<p class="lead">{len(links)} batches of {sample.sample_size:,} seeds per scenario</p>
+<p>Salvage cycles {len(sample.cycles)} &middot; Ore {stock} &middot;
+Opening coins A {start.agents['A'].cash}, B {start.agents['B'].cash}</p>
+<div class="scroll"><table><caption>Full route completion by player</caption>
+<thead><tr><th>Scenario</th><th>Player</th><th>Mean</th><th>Lowest</th><th>Highest</th>
+<th>Std. dev. (pp)</th></tr></thead><tbody>{''.join(table)}</tbody></table></div>
+<p>Each batch samples the entire 32-bit range with a different sampler seed.
+Standard deviation measures how much completion rates vary between batches, in percentage
+points. Both players get credit when they finish together.</p>
+<h2>Batch reports and replays</h2><ul>{''.join(f'<li>{link}</li>' for link in links)}</ul>
+</main></body></html>"""

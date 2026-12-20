@@ -159,6 +159,19 @@ Sampled replay v3 bundles add optional `sampling` metadata with the method, size
 and sampler seed. Replay each recorded initial state directly. No resampling is needed.
 The output describes one sample under the selected stock, cash and cycle settings.
 
+### Compare completion across batches
+
+Run `.\.venv\Scripts\python.exe compare.py --strategy shared --cycles 1 --stock 6 --sample-seeds 2000 --batches 10`.
+Each batch uses a separate sampler seeded from 42 through 51. Each of the four scenarios
+uses the same seeds within a batch. The first batch reproduces the original single sample.
+Python callers can set `sampler_seed` when using `compare` with `sample_size`.
+
+The top-level HTML compares each player's mean, minimum, maximum and sample standard
+deviation across batches. The spread is in percentage points. `batches.csv` records
+the counts for each scenario and sampler seed. Each subfolder retains the full v3
+replays and metrics. Disk usage grows with batch count. The results describe these
+settings and do not prove fairness for other strategies or conditions.
+
 ## Compatibility
 
 The comparison now returns four scenarios. The former Remedy row is named Treasury fee. Version 2 exports include a fee_recipient metric. World(fee=1) still pays the treasury. Use World(fee=1, fee_recipient="shop") to credit the shop on accepted salvage. Older checkpoints without feeRecipient restore with the treasury default.

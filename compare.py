@@ -6,8 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from studio.economy.comparison import STRATEGIES, TWO_PLAYER, compare, completion_counts
-from studio.report import export, finding
+from studio.economy.comparison import SAMPLE_SEED, STRATEGIES, TWO_PLAYER, compare, completion_counts
+from studio.report import export, export_batches, finding
 
 
 def main() -> None:
@@ -22,19 +22,33 @@ def main() -> None:
                            help="sample N seeds across the full 32-bit range for shared runs")
     selection.add_argument("--seeds", nargs=2, type=int, metavar=("FIRST", "LAST"),
                         help="inclusive seed range for shared runs")
+    parser.add_argument("--batches", type=int, default=1,
+                        help="repeat shared sampling with separate sampler seeds")
     parser.add_argument("--out", type=Path, help="new report directory")
     args = parser.parse_args()
     try:
-        runs = compare(args.cycles, stock=args.stock, strategy=args.strategy,
-                       starting_cash=args.starting_cash,
-                       seed_range=tuple(args.seeds) if args.seeds else None,
-                       sample_size=args.sample_seeds)
         target = args.out or Path("reports/comparison")
         if args.out is None:
             number = 1
             while target.exists():
                 number += 1
                 target = Path(f"reports/comparison-{number}")
+        if args.batches < 1:
+            raise ValueError("Batch count must be positive")
+        if args.batches > 1 and (args.strategy != "shared" or args.sample_seeds is None):
+            raise ValueError("Multiple batches require --strategy shared and --sample-seeds")
+
+        def simulate(index):
+            return compare(args.cycles, stock=args.stock, strategy=args.strategy,
+                           starting_cash=args.starting_cash,
+                           seed_range=tuple(args.seeds) if args.seeds else None,
+                           sample_size=args.sample_seeds, sampler_seed=SAMPLE_SEED + index)
+
+        if args.batches > 1:
+            export_batches((simulate(i) for i in range(args.batches)), target)
+            print((target / "index.html").resolve())
+            return
+        runs = simulate(0)
         export(runs, target)
     except FileExistsError:
         parser.error("Output already exists. Choose a new directory with --out.")
