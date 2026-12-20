@@ -1,10 +1,10 @@
 # Current handoff
-Branch: feat/normal-trading, based on unmerged feat/shop-salvage-fee (a951082).
-GitHub: main at 4429dbb, shop branch verified, no PR refs found. CI unverified. New work local only.
-Milestone: Economy Lab compares direct ore resale across all four fee scenarios.
-Run: `.\.venv\Scripts\python.exe compare.py --strategy trade`. Default remains salvage.
-Result: All four complete 1/3 trades. A pays 8, receives 6 and cannot buy again with 7. Shop ends at 102. Shop fee adds zero cost versus the patch.
-Limits: Direct resale never triggers salvage. Other progression paths and adoption remain untested.
-Compatibility: Replay v2 adds optional strategy metadata. Recorded commands still drive playback.
-Tests: 8 focused and 36 full tests passed, including replay checks. Import smoke and diff checks passed.
-Next: Test a mixed route where A crafts and keeps a blade after a salvage cycle, comparing affordability under the patch and shop fee.
+Branch: feat/mixed-progression based on local feat/normal-trading (3f6ceaa), which depends on feat/shop-salvage-fee (a951082).
+GitHub: Last check showed main at 4429dbb and no PR refs. CI unverified. Normal and mixed work local only.
+Milestone: Compare the final blade purchase and delivery after a configurable number of salvage cycles.
+Run: `.\.venv\Scripts\python.exe compare.py --strategy mixed --cycles 1`.
+Result: Patch and shop fee both deliver a blade after one cycle, leaving 2 and 1 coins respectively. Baseline has only 7 before purchase.
+Limits: Fixed commands. At 101 cycles the patch can craft from remaining ore despite a capacity rejection. No adaptive player behavior.
+Compatibility: Mixed replay v3 appends commands_after_cycles once. Salvage and trade exports remain v2.
+Tests: 11 focused and 39 full tests passed. Import smoke, replay and diff checks passed.
+Next: Check how starting cash changes the minimum balance needed to finish the mixed route.

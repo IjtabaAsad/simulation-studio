@@ -65,7 +65,18 @@ This checks direct resale only. The default salvage route takes four ticks per a
 Version 2 adds an optional `strategy` field in JSON and a matching CSV column.
 Older reports use `salvage`. Replay continues to use the recorded commands.
 
-Python callers can use `studio.economy.comparison.compare(cycles=3, stock=None)`. To reproduce an exported run, decode the JSON and call `run(World.restore(item["initial"]), bundle["commands_per_cycle"] * bundle["attempts"])` for each item in `bundle["runs"]`.
+### Blade affordability after salvage
+
+Run `.\.venv\Scripts\python.exe compare.py --strategy mixed --cycles 1`.
+After the requested salvage cycles, A buys ore, crafts once and waits one tick for delivery.
+The completion count covers salvage cycles only. Final balances include the blade attempt.
+With unlimited stock after one cycle, the patch leaves two coins and the shop fee leaves
+one. Both deliver one blade. A rejected purchase can still lead to a craft from leftover ore.
+
+Mixed reports use replay v3. The last ledger row per scenario has `phase=progression`
+and is excluded from `attempts`. The other strategies retain v2.
+
+Python callers can use `studio.economy.comparison.compare(cycles=3, stock=None)`. To reproduce an exported run, decode the JSON and call `run(World.restore(item["initial"]), bundle["commands_per_cycle"] * bundle["attempts"] + bundle.get("commands_after_cycles", []))` for each item in `bundle["runs"]`.
 
 ## Compatibility
 

@@ -97,6 +97,52 @@ class ComparisonTests(unittest.TestCase):
             self.assertIn("Direct ore trading", html)
             self.assertIn("Ticks 3&ndash;4", html)
 
+    def test_mixed_blade_affordability_and_delivery(self):
+        runs = compare(1, strategy="mixed")
+        self.assertEqual([s.cycles[-1].cash for s in runs], [7, 10, 9, 9])
+        self.assertEqual([s.progression.cash for s in runs], [7, 2, 1, 1])
+        self.assertEqual([s.progression.blades for s in runs], [0, 1, 1, 1])
+        self.assertEqual(runs[0].progression.rejections[0].result, "cash")
+        for s in runs:
+            self.assertEqual(s.completed, 1)
+            self.assertEqual(s.final.tick, 7)
+            self.assertIsNone(s.final.agents["A"].job)
+            self.assertEqual(s.final.money(), s.initial.money())
+        self.assertEqual(runs[-1].progression.events[-1].result, "blade+1")
+        self.assertIn("Shop fee started the final purchase with 9 coins", finding(runs))
+
+    def test_mixed_stock_and_leftover_ore(self):
+        limited = compare(1, stock=2, strategy="mixed")
+        self.assertIn("failed (stock)", finding(limited))
+        self.assertEqual(limited[-1].progression.blades, 0)
+        runs = compare(101, strategy="mixed")
+        patch = runs[1]
+        self.assertEqual(patch.cycles[-1].ore, 3)
+        self.assertEqual(patch.progression.rejections[0].result, "capacity")
+        self.assertEqual((patch.progression.blades, patch.progression.ore), (1, 1))
+        self.assertIn("failed (capacity). New blades delivered: 1", finding(runs))
+        self.assertTrue(runs[-1].progression.completed)
+
+    def test_mixed_export_replays_final_delivery_once(self):
+        runs = compare(3, strategy="mixed")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "mixed"
+            export(runs, target)
+            bundle = json.loads((target / "replay.json").read_text(encoding="utf-8"))
+            self.assertEqual(bundle["format_version"], 3)
+            commands = bundle["commands_per_cycle"] * bundle["attempts"]
+            commands += bundle["commands_after_cycles"]
+            self.assertEqual(len(commands), 15)
+            self.assertEqual(commands[-1], {})
+            for item in bundle["runs"]:
+                end, events = run(World.restore(item["initial"]), commands)
+                self.assertEqual(end.checkpoint(), item["final"])
+                self.assertEqual([list(e) for e in events], item["events"])
+            with (target / "metrics.csv").open(encoding="utf-8", newline="") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual([r["phase"] for r in rows], (["salvage"] * 3 + ["progression"]) * 4)
+            self.assertIn("Final blade attempt &nbsp; <small>Ticks 13&ndash;15", render_html(runs))
+
     def test_invalid_arguments(self):
         for value in (True, 0, -1, 1.5):
             with self.subTest(cycles=value), self.assertRaises(ValueError):

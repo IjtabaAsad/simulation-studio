@@ -6,17 +6,20 @@ from dataclasses import asdict
 from html import escape
 from pathlib import Path
 
-from .economy.comparison import STRATEGIES, Cycle, Scenario
+from .economy.comparison import STRATEGIES, Cycle, Scenario, final_commands
 from .economy.engine import BATCH, BUY_COST, SALE_PRICE
 
 
 def _assumptions(strategy: str) -> tuple[str, ...]:
+    finish = ("After all cycles A attempts one more purchase, crafts a blade and waits "
+              "one tick for delivery.",) if strategy == "mixed" else ()
     return (
         f"Only A trades. B keeps nine coins. Each attempt uses {len(STRATEGIES[strategy])} "
         "ticks, even after a rejection.",
         "A buys two ore and sells them directly without crafting or salvaging."
         if strategy == "trade" else
         "A buys two ore, crafts a blade, salvages it and sells all available ore.",
+        *finish,
         "Cash changes exclude unsold items. The shop has a finite wallet and no external funding.",
         "One scripted route cannot establish broader progression costs or player adoption.",
     )
@@ -29,6 +32,8 @@ def _reasons(row: Cycle) -> str:
 def metrics(scenario: Scenario, row: Cycle) -> dict:
     fields = asdict(row)
     del fields["events"]
+    if scenario.progression:
+        fields["phase"] = "progression" if row is scenario.progression else "salvage"
     return {
         "scenario": scenario.name, "strategy": scenario.strategy,
         "yield_qty": scenario.initial.yield_qty,
@@ -44,13 +49,26 @@ def _record(scenario: Scenario) -> dict:
         "name": scenario.name,
         "initial": scenario.initial.checkpoint(),
         "final": scenario.final.checkpoint(),
-        "cycles": [metrics(scenario, row) for row in scenario.cycles],
-        "events": [list(event) for row in scenario.cycles for event in row.events],
+        "cycles": [metrics(scenario, row) for row in scenario.ledger],
+        "events": [list(event) for row in scenario.ledger for event in row.events],
     }
+
+
+def _progression_finding(s: Scenario) -> str:
+    row = s.progression
+    assert row is not None
+    purchase = next(e for e in row.events if e.kind == "buy")
+    outcome = "succeeded" if purchase.result == "ok" else f"failed ({purchase.result})"
+    delivered = row.blades - s.cycles[-1].blades
+    return (f"{s.name} started the final purchase with {s.cycles[-1].cash} coins. "
+            f"The {BUY_COST}-coin purchase {outcome}. "
+            f"New blades delivered: {delivered}. Cash left: {row.cash}.")
 
 
 def finding(runs: tuple[Scenario, ...]) -> str:
     baseline, patch, treasury, shop = runs
+    if shop.strategy == "mixed":
+        return " ".join(_progression_finding(s) for s in (patch, shop))
     if not all(s.cycles[0].completed for s in runs):
         return "The first attempt was blocked. Check the rejected actions before comparing returns."
 
@@ -106,6 +124,8 @@ def _detail(s: Scenario, row: Cycle) -> str:
         for e in row.events
     )
     status = escape(_reasons(row)) or "Completed"
+    if row is s.progression:
+        status += f" &middot; Blades held: {row.blades}"
     return f"""<tr><th scope="row">{escape(s.name)}</th>
     <td>{row.cash} ({row.cash_change:+d})</td><td>{row.shop} ({row.shop_change:+d})</td>
     <td>{row.treasury} ({row.treasury_change:+d})</td>
@@ -115,19 +135,22 @@ def _detail(s: Scenario, row: Cycle) -> str:
 def render_html(runs: tuple[Scenario, ...]) -> str:
     start = runs[0].initial
     strategy = runs[0].strategy
-    title = "Direct ore trading" if strategy == "trade" else "Salvage returns"
+    title = {"trade": "Direct ore trading", "salvage": "Salvage returns",
+             "mixed": "Blade affordability after salvage"}[strategy]
     stock = "unlimited" if start.stock is None else str(start.stock)
     scale = max(1, *(abs(s.net) for s in runs))
     summary = "".join(_summary(s, scale) for s in runs)
     cycles = []
-    for group in zip(*(s.cycles for s in runs), strict=True):
+    start_tick = start.tick + 1
+    for group in zip(*(s.ledger for s in runs), strict=True):
         row = group[0]
-        start_tick = row.tick - len(STRATEGIES[strategy]) + 1
+        label = "Final blade attempt" if row is runs[0].progression else f"Cycle {row.number}"
         rows = "".join(_detail(s, item) for s, item in zip(runs, group))
         cycles.append(f"""<div class="scroll"><table>
-        <caption>Cycle {row.number} &nbsp; <small>Ticks {start_tick}&ndash;{row.tick}</small></caption>
+        <caption>{label} &nbsp; <small>Ticks {start_tick}&ndash;{row.tick}</small></caption>
         <thead><tr><th>Scenario</th><th>A</th><th>Shop</th><th>Treasury</th>
         <th class="result">Outcome and trace</th></tr></thead><tbody>{rows}</tbody></table></div>""")
+        start_tick = row.tick + 1
     notes = "".join(f"<li>{escape(note)}</li>" for note in _assumptions(strategy))
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -142,7 +165,7 @@ def render_html(runs: tuple[Scenario, ...]) -> str:
 <div class="scroll"><table><caption>Closing balances and net change</caption>
 <thead><tr><th>Scenario</th><th>Ore per blade</th><th>Fee</th>
 <th class="chart">A's cash change</th><th>Net</th><th>A</th><th>Shop</th><th>Treasury</th>
-<th>Completed</th></tr></thead><tbody>{summary}</tbody></table></div>
+<th>Cycles completed</th></tr></thead><tbody>{summary}</tbody></table></div>
 <p>Opening balances in coins &nbsp; A {start.agents['A'].cash} &middot; B {start.agents['B'].cash}
  &middot; Shop {start.shop} &middot; Treasury {start.treasury}.
 Total currency stays at {start.money()} coins.</p>
@@ -197,6 +220,8 @@ def export(runs: tuple[Scenario, ...], directory: Path) -> None:
         "commands_per_cycle": [{"A": op} for op in STRATEGIES[strategy]],
         "attempts": len(runs[0].cycles), "runs": [_record(s) for s in runs],
     }
+    if strategy == "mixed":
+        bundle.update(format_version=3, commands_after_cycles=final_commands(strategy))
     directory.mkdir(parents=True, exist_ok=False)
     with (directory / "metrics.csv").open("x", encoding="utf-8", newline="") as out:
         writer = csv.DictWriter(out, fieldnames=list(bundle["runs"][0]["cycles"][0]))

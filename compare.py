@@ -13,7 +13,7 @@ from studio.report import export, finding
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--strategy", choices=STRATEGIES, default="salvage",
-                        help="salvage loop (default) or direct ore trade")
+                        help="salvage (default), direct trade, or salvage followed by one blade craft")
     parser.add_argument("--cycles", type=int, default=3, help="attempts per scenario (default 3)")
     parser.add_argument("--stock", type=int, help="initial ore supply (default unlimited)")
     parser.add_argument("--out", type=Path, help="new report directory")
@@ -37,6 +37,9 @@ def main() -> None:
     for s in runs:
         print(f"{s.name:<14} {s.final.agents['A'].cash:>5} {s.net:>+6} "
               f"{s.final.shop:>6} {s.final.treasury:>10} {s.completed:>7}/{args.cycles}")
+        if s.progression:
+            print(f"  Final blade attempt: {s.progression.blades} held, "
+                  f"{s.cycles[-1].cash} coins before purchase")
     print((target / "index.html").resolve())
 
 
